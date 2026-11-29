@@ -207,9 +207,7 @@ bool refreshMonitorWorkspaces(App& app) {
     if (first == std::string::npos || json[first] != '[' || json[last] != ']') return false;
     auto next = wsmon::monitorWorkspaces(json);
     if (next == app.monitorWorkspaces) return false;
-    const bool focusChanged = next.focusedConnector != app.monitorWorkspaces.focusedConnector;
     app.monitorWorkspaces = std::move(next);
-    if (focusChanged && app.cfg.wallpaperPrimaryMonitor == "focused") syncWallpaperPalette(app);
     app.closedSpecial = wsmon::closedSpecialCount(app.monitorWorkspaces, app.occupiedSpecial);
     return true;
 }
