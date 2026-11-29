@@ -339,3 +339,5 @@ D
 L
 reset available
 resets available
+Add to favorites
+Remove from favorites

@@ -65,12 +65,12 @@ struct Field {
 constexpr int kDefaultW = 1180, kDefaultH = 720, kMinW = 760, kMinH = 480;
 constexpr double kPad = 16, kHeaderH = 56, kSideW = 248, kRadius = 28;
 
-enum Id { None, BtnBack, BtnForward, BtnUp, BtnClose, BtnView, BtnSort, BtnSplit, BtnHidden, BtnNew, AddressBar, AddressField, BtnGo, BtnCopyPath, Crumb, SideEmpty, ScrollThumb, ScrollTrack, PlaceRow, Item, SearchField, SearchClear, MenuRow, DialogOk, DialogCancel, DialogField, Scrim, StatusCancel, DiskSpace, Empty };
+enum Id { None, BtnBack, BtnForward, BtnUp, BtnClose, BtnView, BtnSort, BtnSplit, BtnHidden, BtnNew, AddressBar, AddressField, BtnGo, BtnCopyPath, Crumb, SideEmpty, ScrollThumb, ScrollTrack, PlaceRow, Item, SearchField, SearchClear, MenuRow, DialogOk, DialogCancel, DialogField, Scrim, StatusCancel, DiskSpace, EmptyNewFile, EmptyNewFolder, Empty };
 struct Hit { Rect r; int id, arg, pane; };
 enum class ViewMode { Icons, Details, Compact };
 
 // One entry of the right-click menu; an entry with `children` opens a second panel beside it.
-enum class Act { AddPlace, RemovePlace, ResetPlaces, OpenPlace, Open, OpenWith, OtherApplications, RunExecutable, SetView, SetSort, SortOrder, FoldersFirst, HiddenLast, CopyToPane, MoveToPane, Cut, Copy, CopyPath, CopyFolderPath, EditLocation, CopyPlacePath, CopyNames, Duplicate, NewWindow, Terminal, Paste, Rename, Trash, Delete, Restore, EmptyTrash, NewFolder, NewFile, Convert, Compress, Extract, ExtractHere, SelectAll, Refresh, Hidden, None };
+enum class Act { AddPlace, RemovePlace, ResetPlaces, OpenPlace, Open, OpenWith, OtherApplications, RunExecutable, SetView, SetSort, SortOrder, FoldersFirst, HiddenLast, CopyToPane, MoveToPane, Cut, Copy, CopyPath, CopyFolderPath, EditLocation, CopyPlacePath, CopyNames, Duplicate, NewWindow, Terminal, Paste, Rename, Trash, Delete, Restore, EmptyTrash, NewFolder, NewFile, Convert, Compress, Extract, ExtractHere, SelectAll, Refresh, Hidden, ToggleFavorite, FavoritesFirst, None };
 struct MenuItem {
     std::string label;
     const char* icon = "";
@@ -180,13 +180,38 @@ struct App {
     Pane panes[2];
     int activePane = 0, hitPane = -1, hoverPane = -1;
     bool split = false;
-    bool showHidden = false, spaceAsPercent = true;
+    bool showHidden = false, spaceAsPercent = true, favoritesFirst = true;
+    std::set<std::string> favorites;  // folders marked as favorites
     std::string terminal = "kitty";
     int focus = 0;
     bool caretOn = true;
     Clock::time_point caretReset = Clock::now();
     std::vector<std::string> clip;
     bool clipCut = false;
+
+    // Drag and drop (src/files/dnd.h).
+    wl_data_device_manager* ddm = nullptr;
+    wl_data_device* dd = nullptr;
+    uint32_t buttonSerial = 0;
+    bool dragPending = false;  // a button is down on an item: moving a little starts a drag
+    double dragX0 = 0, dragY0 = 0;
+    int collapseOn = -1;       // an item of a selection of several was pressed: if it is not dragged, the selection shrinks to it on release
+    wl_data_source* dragSource = nullptr;
+    wl_surface* dragIcon = nullptr;
+    std::vector<std::string> dragPaths;
+    uint32_t dragAction = 0;
+    struct OfferInfo { std::set<std::string> mimes; uint32_t actions = 0; };
+    std::map<wl_data_offer*, OfferInfo> offers;
+    wl_data_offer* dndOffer = nullptr;
+    uint32_t dndSerial = 0, dndAction = 0;
+    bool dndActive = false, dndOk = false;
+    int dndPane = -1, dndItem = -1, dndPlace = -1;
+    std::string dndDest;
+    int dndReadFd = -1;
+    std::string dndBuf, dndReadDest;
+    uint32_t dndReadAction = 0;
+    wl_data_offer* dndReadOffer = nullptr;
+    Clock::time_point dndReadAt{};
     Rect sidebar;
 
     // Menu and dialog.

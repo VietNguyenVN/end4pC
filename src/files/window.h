@@ -65,10 +65,15 @@ void rebuildView() {
     pane().selectionDirty = true;
     g.dirty = true;
 }
+void markFavorites(std::vector<Entry>& entries) { for (Entry& e : entries) e.favorite = e.dir && g.favorites.count(e.path) > 0; }
+void sortPaneEntries() {
+    markFavorites(pane().entries);
+    sortEntries(pane().entries, pane().sort, pane().descending, pane().foldersFirst, pane().hiddenLast, g.favoritesFirst);
+}
 void applyListing(Listing& l) {
     if (l.dir != pane().cwd) return;
     pane().entries = std::move(l.entries);
-    sortEntries(pane().entries, pane().sort, pane().descending, pane().foldersFirst, pane().hiddenLast);
+    sortPaneEntries();
     pane().loading = false;
     pane().loadError = l.error;
     std::set<std::string> present;
@@ -83,7 +88,7 @@ void applyListing(Listing& l) {
     rebuildView();
 }
 void resort() {
-    sortEntries(pane().entries, pane().sort, pane().descending, pane().foldersFirst, pane().hiddenLast);
+    sortPaneEntries();
     rebuildView();
 }
 
@@ -337,6 +342,7 @@ void commitDialog() {
     } else {
         const std::string to = (fs::path(pane().cwd) / name).string();
         if (fs::exists(fs::symlink_status(to, ec))) { say(i18n::tr("A file with that name already exists")); return; }
+        ec.clear();  // (looking for a name that is not there leaves "No such file" in ec: that is the good answer, not an error of the creation)
         if (kind == Dlg::NewFolder) fs::create_directory(to, ec);
         else { const int fd = open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644); if (fd >= 0) close(fd); else ec = std::error_code(errno, std::generic_category()); }
         if (ec) { say(ec.message()); return; }
@@ -538,6 +544,7 @@ void openViewMenu(bool sortMenu) {
         choice("Descending", "alt-arrow-down", Act::SortOrder, 1, pane().descending);
         g.menu.push_back(separatorItem());
         choice("Folders First", "folder", Act::FoldersFirst, 0, pane().foldersFirst);
+        choice("Favorites First", "star", Act::FavoritesFirst, 0, g.favoritesFirst);
         choice("Hidden Files Last", "eye-closed", Act::HiddenLast, 0, pane().hiddenLast);
     } else {
         choice("Icons", "widget", Act::SetView, static_cast<int>(ViewMode::Icons), pane().mode == ViewMode::Icons);
@@ -570,7 +577,11 @@ void buildMenu(bool onItem) {
     }
     if (onItem && !sel.empty()) {
         const bool one = sel.size() == 1;
-        if (one) { addOpenActions(*sel.front()); g.menu.push_back(separatorItem()); }
+        if (one) {
+            addOpenActions(*sel.front());
+            if (sel.front()->dir) g.menu.push_back(item(i18n::tr(sel.front()->favorite ? "Remove from favorites" : "Add to favorites"), "star", Act::ToggleFavorite));
+            g.menu.push_back(separatorItem());
+        }
         g.menu.push_back(item(i18n::tr("Cut"), "scissors", Act::Cut));
         g.menu.push_back(item(i18n::tr("Copy"), "copy", Act::Copy));
         g.menu.push_back(item(i18n::tr("Copy Full Path"), "link", Act::CopyPath));
@@ -698,6 +709,23 @@ void runAct(const MenuItem& m) {
         case Act::SetView: setView(static_cast<ViewMode>(m.arg)); break;
         case Act::SetSort: if (pane().sort != static_cast<Sort>(m.arg)) setSort(static_cast<Sort>(m.arg)); break;
         case Act::SortOrder: pane().descending = m.arg != 0; resort(); break;
+        case Act::ToggleFavorite: {
+            const auto sel = selectedEntries();
+            if (sel.size() == 1 && sel[0]->dir) {
+                const std::string path = sel[0]->path;
+                if (!g.favorites.erase(path)) g.favorites.insert(path);
+                if (!saveFavorites(g.favorites)) say(i18n::tr("Could not save the favorites"));
+                for (Pane& p : g.panes) { markFavorites(p.entries); p.viewDirty = true; }
+                resort();
+            }
+            break;
+        }
+        case Act::FavoritesFirst:
+            g.favoritesFirst = !g.favoritesFirst;
+            if (!rememberFavoritesFirst(g.favoritesFirst)) say(i18n::tr("Could not save the favorites"));
+            for (Pane& p : g.panes) p.viewDirty = true;
+            resort();
+            break;
         case Act::FoldersFirst: pane().foldersFirst = !pane().foldersFirst; resort(); break;
         case Act::HiddenLast: pane().hiddenLast = !pane().hiddenLast; resort(); break;
         case Act::CopyToPane: case Act::MoveToPane: {
@@ -1025,7 +1053,9 @@ void dragScrollTo() {
     pane().scroll = (top - start) / travel * pane().scrollMax;
     g.dirty = true;
 }
+void startDrag();
 void onMotion() {
+    if (g.dragPending && !g.dragSource && std::hypot(g.px - g.dragX0, g.py - g.dragY0) > 8) { startDrag(); return; }
     if (g.pressedPlace >= 0) {  // a button is down on a place: moving before the hold counts cancels it; once picked up, the pointer sets where it lands
         if (g.placeDrag) { updateDrop(); g.dirty = true; }
         else if (std::abs(g.py - g.pressY) > 8 || std::abs(g.px - g.pressX) > 8) g.pressedPlace = -2;
@@ -1035,6 +1065,9 @@ void onMotion() {
     setHover();
 }
 void onRelease() {
+    if (g.collapseOn >= 0 && g.dragPending && g.hoverId == Item) selectOnly(g.collapseOn);
+    g.dragPending = false;
+    g.collapseOn = -1;
     if (g.pressedPlace != -1) {
         const int row = g.pressedPlace;
         const bool dragging = g.placeDrag, stillOnIt = g.hoverId == PlaceRow && g.hoverArg == row;
@@ -1143,6 +1176,8 @@ void onClick(uint32_t button) {
             dragScrollTo();
             break;
         case StatusCancel: g.worker.cancelAll(); break;
+        case EmptyNewFile: openDialog(Dlg::NewFile, i18n::tr("New file")); break;
+        case EmptyNewFolder: openDialog(Dlg::NewFolder, i18n::tr("New folder")); break;
         case DiskSpace: g.spaceAsPercent = !g.spaceAsPercent; g.dirty = true; break;
         case Empty:
             pane().lassoBase = modActive(XKB_MOD_NAME_CTRL) || modActive(XKB_MOD_NAME_SHIFT) ? pane().selected : std::set<std::string>{};
@@ -1163,7 +1198,9 @@ void onClick(uint32_t button) {
             else if (ctrl) toggleOne(i);
             else if (shift) selectRange(i);
             else if (i == pane().lastClickIndex && now - pane().lastClick < std::chrono::milliseconds(400)) { openEntry(i); pane().lastClickIndex = -1; return; }
+            else if (pane().selected.size() > 1 && isSelected(entryAt(i))) g.collapseOn = i;  // (a selection of several is kept: it may be about to be dragged)
             else selectOnly(i);
+            if (!right && !ctrl && !shift) { g.dragPending = true; g.dragX0 = g.px; g.dragY0 = g.py; }
             pane().lastClickIndex = i;
             pane().lastClick = now;
             break;
@@ -1189,6 +1226,8 @@ void onWheel(double v, bool horizontalAxis = false) {
     }
     g.hitPane = -1;
 }
+
+#include "dnd.h"
 
 // ---- Wayland ---------------------------------------------------------------------------------------------------------------------------
 void onFrameDone(void*, wl_callback* cb, uint32_t) { wl_callback_destroy(cb); g.frameCallback = nullptr; }
@@ -1255,7 +1294,7 @@ const xdg_toplevel_listener kToplevelListener = {onTopConfigure, onTopClose, nul
 void onPEnter(void*, wl_pointer*, uint32_t serial, wl_surface*, wl_fixed_t x, wl_fixed_t y) { g.enterSerial = serial; g.cursorShape = -1; g.inside = true; g.px = wl_fixed_to_double(x); g.py = wl_fixed_to_double(y); setHover(); }
 void onPLeave(void*, wl_pointer*, uint32_t, wl_surface*) { g.inside = false; setHover(); }
 void onPMotion(void*, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y) { g.px = wl_fixed_to_double(x); g.py = wl_fixed_to_double(y); onMotion(); }
-void onPButton(void*, wl_pointer*, uint32_t, uint32_t, uint32_t button, uint32_t state) { if (state == WL_POINTER_BUTTON_STATE_PRESSED) onClick(button); else if (button == 0x110) onRelease(); }
+void onPButton(void*, wl_pointer*, uint32_t serial, uint32_t, uint32_t button, uint32_t state) { if (state == WL_POINTER_BUTTON_STATE_PRESSED) { g.buttonSerial = serial; onClick(button); } else if (button == 0x110) onRelease(); }
 void onPAxis(void*, wl_pointer*, uint32_t, uint32_t axis, wl_fixed_t value) { onWheel(wl_fixed_to_double(value), axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL); }
 const wl_pointer_listener kPointerListener = {onPEnter, onPLeave, onPMotion, onPButton, onPAxis, [](void*, wl_pointer*) {}, [](void*, wl_pointer*, uint32_t) {},
                                               [](void*, wl_pointer*, uint32_t, uint32_t) {}, [](void*, wl_pointer*, uint32_t, int32_t) {}, nullptr, nullptr, nullptr};
@@ -1284,7 +1323,7 @@ void onKKey(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t stat
 }
 void onKMods(void*, wl_keyboard*, uint32_t, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t group) { if (g.xkbState) xkb_state_update_mask(g.xkbState, dep, lat, lock, 0, 0, group); }
 void onKRepeat(void*, wl_keyboard*, int32_t rate, int32_t delay) { g.kbRate = rate; g.kbDelay = delay; }
-const wl_keyboard_listener kKeyboardListener = {onKKeymap, [](void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) {}, [](void*, wl_keyboard*, uint32_t, wl_surface*) { g.repeatKey = 0; },
+const wl_keyboard_listener kKeyboardListener = {onKKeymap, [](void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) {}, [](void*, wl_keyboard*, uint32_t, wl_surface*) { g.repeatKey = 0; closeMenu(); },  // (the window lost the keyboard: the menu goes away at once, like the menus of the other programs)
                                                 onKKey, onKMods, onKRepeat};
 
 void onSeatCaps(void*, wl_seat* seat, uint32_t caps) {
@@ -1300,6 +1339,7 @@ void onGlobal(void*, wl_registry* reg, uint32_t name, const char* iface, uint32_
     else if (!std::strcmp(iface, wp_fractional_scale_manager_v1_interface.name) && !hidpi::disabled())
         g.fscaleMgr = static_cast<wp_fractional_scale_manager_v1*>(wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1));
     else if (!std::strcmp(iface, wp_cursor_shape_manager_v1_interface.name)) g.cursorMgr = static_cast<wp_cursor_shape_manager_v1*>(wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1));
+    else if (!std::strcmp(iface, wl_data_device_manager_interface.name)) g.ddm = static_cast<wl_data_device_manager*>(wl_registry_bind(reg, name, &wl_data_device_manager_interface, std::min(version, 3u)));
     else if (!std::strcmp(iface, wl_seat_interface.name)) {
         g.seat = static_cast<wl_seat*>(wl_registry_bind(reg, name, &wl_seat_interface, std::min(version, 5u)));
         wl_seat_add_listener(g.seat, &kSeatListener, nullptr);
@@ -1317,6 +1357,7 @@ bool connectWayland() {
     wl_registry_add_listener(g.registry, &kRegistryListener, nullptr);
     if (wl_display_roundtrip(g.display) < 0 || !g.compositor || !g.shm || !g.wm) { std::fprintf(stderr, "end4pC-fil3s: missing Wayland globals\n"); return false; }
     wl_display_roundtrip(g.display);
+    if (g.ddm && g.seat) { g.dd = wl_data_device_manager_get_data_device(g.ddm, g.seat); wl_data_device_add_listener(g.dd, &kDataDeviceListener, nullptr); }
     g.surface = wl_compositor_create_surface(g.compositor);
     hidpi::attach(g.scale, g.surface, g.viewporter, g.fscaleMgr, [] { g.dirty = true; });
     g.xsurface = xdg_wm_base_get_xdg_surface(g.wm, g.surface);
@@ -1377,6 +1418,7 @@ void updateStatus(Clock::time_point now) {
 
 // Once per turn of the loop: what the threads finished, what changed on disk, the colours, the repeat of a key.
 void tick() {
+    if (g.dndReadFd >= 0 && Clock::now() - g.dndReadAt > std::chrono::seconds(5)) dndReadDone();  // (the other program did not finish sending: what came is used)
     const auto now = Clock::now();
     for (int index = 0; index < 2; ++index) {
         if (!g.split && index != g.activePane) continue;
@@ -1477,6 +1519,7 @@ int pollTimeoutBase() {
 
 // A key held down repeats from the loop, so the loop must wake when the next repeat is due (otherwise the repeat only runs when something else wakes it).
 int pollTimeout() {
+    if (g.dndReadFd >= 0) return 50;
     int t = pollTimeoutBase();
     if (g.repeatKey) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(g.repeatAt - Clock::now()).count();
@@ -1486,6 +1529,10 @@ int pollTimeout() {
 }
 
 void teardown() {
+    if (g.dndReadFd >= 0) close(g.dndReadFd);
+    if (g.dragSource) wl_data_source_destroy(g.dragSource);
+    if (g.dragIcon) wl_surface_destroy(g.dragIcon);
+    if (g.dd) wl_data_device_release(g.dd);
     if (g.cursorDev) wp_cursor_shape_device_v1_destroy(g.cursorDev);
     g.worker.shutdown();
     g.thumbs.shutdown();
@@ -1512,6 +1559,8 @@ int run(int argc, char** argv) {
     std::string terminal;
     if (jsonValue(cfg, "terminal", terminal) && !terminal.empty()) g.terminal = std::move(terminal);
     g.showHidden = readFile(hiddenPreferenceFile()) == "1";
+    g.favorites = loadFavorites();
+    g.favoritesFirst = favoritesFirstPreference();
     std::string mat, style, scale;
     matsym::assetsDir() = assetsDir();
     matsym::enabled() = jsonValue(cfg, "materialIcons", mat) && mat == "1";
@@ -1553,9 +1602,9 @@ int run(int argc, char** argv) {
     while (g.running && !g_term) {
         while (wl_display_prepare_read(g.display) != 0) wl_display_dispatch_pending(g.display);
         wl_display_flush(g.display);
-        pollfd fds[] = {{wl_display_get_fd(g.display), POLLIN, 0}, {wake[0], POLLIN, 0},
-                        {g.panes[0].inotifyFd, POLLIN, 0}, {g.panes[1].inotifyFd, POLLIN, 0}};
-        if (poll(fds, 4, pollTimeout()) < 0 && errno != EINTR) { wl_display_cancel_read(g.display); break; }
+        pollfd fds[5] = {{wl_display_get_fd(g.display), POLLIN, 0}, {wake[0], POLLIN, 0},
+                         {g.panes[0].inotifyFd, POLLIN, 0}, {g.panes[1].inotifyFd, POLLIN, 0}, {g.dndReadFd, POLLIN, 0}};
+        if (poll(fds, g.dndReadFd >= 0 ? 5 : 4, pollTimeout()) < 0 && errno != EINTR) { wl_display_cancel_read(g.display); break; }
         if (fds[0].revents & POLLIN) wl_display_read_events(g.display);
         else wl_display_cancel_read(g.display);
         wl_display_dispatch_pending(g.display);
@@ -1572,6 +1621,7 @@ int run(int argc, char** argv) {
             if (g.split || g.activePane == index)
                 g.panes[index].reloadAt = Clock::now() + std::chrono::milliseconds(200);
         }
+        if (g.dndReadFd >= 0 && (fds[4].revents & (POLLIN | POLLHUP | POLLERR))) dndReadReady();
         tick();
         if (g.dirty) render();
     }

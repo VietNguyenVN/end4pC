@@ -8,6 +8,7 @@ enum class Kind { Folder, Image, Audio, Video, Archive, Pdf, Text, Code, Other }
 
 struct Entry {
     std::string name, path;
+    bool favorite = false;  // a folder the user marked (see favorites in window.h)
     bool dir = false, link = false, hidden = false, regular = false, executable = false;  // regular: a plain file (not a pipe, a device or a socket)
     uint64_t size = 0;
     time_t mtime = 0, atime = 0;
@@ -86,6 +87,42 @@ std::string formatDate(time_t t) {
 }
 
 // ---- preferences -----------------------------------------------------------------------------------------------------------------------
+// The favorite folders (one path per line) and whether they are listed first.
+std::string favoritesFile() { return dataDir() + "/fil3s-favorites.txt"; }
+std::string favoritesFirstFile() { return dataDir() + "/fil3s-favorites-first"; }
+std::set<std::string> loadFavorites() {
+    std::set<std::string> out;
+    std::ifstream f(favoritesFile());
+    for (std::string line; std::getline(f, line);)
+        if (!line.empty() && line[0] == '/' && line.find('\0') == std::string::npos && out.size() < 5000) out.insert(line);
+    return out;
+}
+bool saveFavorites(const std::set<std::string>& favorites) {
+    std::error_code ec;
+    fs::create_directories(dataDir(), ec);
+    if (ec) return false;
+    const std::string tmp = favoritesFile() + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        for (const std::string& p : favorites) f << p << "\n";
+        if (!f) return false;
+    }
+    fs::rename(tmp, favoritesFile(), ec);
+    return !ec;
+}
+bool favoritesFirstPreference() {  // on unless the user turned it off
+    std::ifstream f(favoritesFirstFile());
+    std::string v;
+    return !(f && std::getline(f, v) && v == "0");
+}
+bool rememberFavoritesFirst(bool on) {
+    std::error_code ec;
+    fs::create_directories(dataDir(), ec);
+    std::ofstream f(favoritesFirstFile(), std::ios::trunc);
+    f << (on ? "1" : "0") << "\n";
+    return static_cast<bool>(f);
+}
+
 std::string hiddenPreferenceFile() { return dataDir() + "/fil3s-show-hidden"; }
 
 bool rememberHidden(bool show) {
@@ -208,8 +245,9 @@ std::vector<Entry> readFolder(const std::string& dir, std::string& error) {
     if (ec) error = ec.message();
     return out;
 }
-void sortEntries(std::vector<Entry>& v, Sort by, bool descending, bool foldersFirst, bool hiddenLast) {
+void sortEntries(std::vector<Entry>& v, Sort by, bool descending, bool foldersFirst, bool hiddenLast, bool favoritesFirst = false) {
     std::stable_sort(v.begin(), v.end(), [&](const Entry& a, const Entry& b) {
+        if (favoritesFirst && a.favorite != b.favorite) return a.favorite;  // (the favorites go first; nothing else changes)
         if (foldersFirst && a.dir != b.dir) return a.dir;
         if (hiddenLast && a.hidden != b.hidden) return !a.hidden;
         int c = 0;

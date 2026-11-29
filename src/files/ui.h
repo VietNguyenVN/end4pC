@@ -194,11 +194,26 @@ void drawHeader(cairo_t* cr, int W) {
     discButton(cr, {closeX, y, h, h}, BtnClose, "close-circle", false, true);
 }
 
+// While files are dragged over the window: the folder (or place, or pane) they would go into is outlined.
+void dndRing(cairo_t* cr, const Rect& r, double radius) {
+    src(cr, color("primary"), 0.16);
+    rrect(cr, r.x, r.y, r.w, r.h, radius);
+    cairo_fill(cr);
+    src(cr, color("primary"));
+    cairo_set_line_width(cr, 2);
+    rrect(cr, r.x + 1, r.y + 1, r.w - 2, r.h - 2, radius - 1);
+    cairo_stroke(cr);
+}
+void dropRing(cairo_t* cr, const Rect& r, double radius, int viewIndex) {
+    if (g.dndActive && g.dndOk && g.dndItem == viewIndex && g.dndPane == (g.hitPane >= 0 ? g.hitPane : g.activePane)) dndRing(cr, r, radius);
+}
+
 // ---- the sidebar -----------------------------------------------------------------------------------------------------------------------
 void placeRow(cairo_t* cr, const Rect& r, const Place& p, int index, bool current) {
     const bool hov = hot(r, PlaceRow, index);
     const Color bg = current ? color("secondary_container") : color("surface_container"), fg = current ? color("on_secondary_container") : color("on_surface");
     if (current || hov) { src(cr, current ? bg : mix(color("on_surface"), bg, 0.08)); rrect(cr, r.x, r.y, r.w, r.h, r.h / 2); cairo_fill(cr); }
+    if (g.dndActive && g.dndOk && g.dndPlace == index) dndRing(cr, r, r.h / 2);
     icon(cr, p.icon.c_str(), r.x + 16, r.y + (r.h - 22) / 2, 22, fg);
     text(cr, p.label, r.x + 50, r.y + (r.h - textHeight(p.label, 15, current)) / 2, 15, current, fg, 1, r.w - 62);
 }
@@ -301,7 +316,19 @@ void drawTile(cairo_t* cr, const Entry& e, double x, double y, double size, doub
         rrect(cr, x, y, size, size, radius);
         cairo_fill(cr);
         const int is = static_cast<int>(size * 0.5);
-        icon(cr, iconFor(e.kind), x + (size - is) / 2.0, y + (size - is) / 2.0, is, color(isPicture ? "on_surface_variant" : fgName), (isPicture ? 0.35 : 1.0) * opacity);
+        const double ix = x + (size - is) / 2.0, iy = y + (size - is) / 2.0;  // (the folder is where it is on every tile, favorite or not)
+        if (e.dir && e.favorite) {
+            // A favorite folder: a big soft Material shape that covers the whole folder, pushed toward the bottom left so the tile cuts it there; the folder does not move
+            const double shape = size, cx = x + size * 0.44, cy = y + size * 0.56;
+            cairo_save(cr);
+            rrect(cr, x, y, size, size, radius);
+            cairo_clip(cr);
+            shapePath(cr, "Cookie12Sided", cx - shape / 2, cy - shape / 2, shape);
+            src(cr, color(fgName), 0.21 * opacity);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+        icon(cr, iconFor(e.kind), ix, iy, is, color(isPicture ? "on_surface_variant" : fgName), (isPicture ? 0.35 : 1.0) * opacity);
     }
     if (th) {
         cairo_save(cr);
@@ -385,6 +412,7 @@ void drawList(cairo_t* cr, const Rect& area) {
         const Color base = color("surface_container"), fg = color(sel ? "on_secondary_container" : "on_surface");
         if (sel || hov) { src(cr, sel ? mix(color("on_surface"), color("secondary_container"), hov ? 0.06 : 0.0) : mix(color("on_surface"), base, 0.07)); rrect(cr, row.x, row.y, row.w, row.h, 16); cairo_fill(cr); }
         if (cur && !sel) { src(cr, color("outline_variant")); cairo_set_line_width(cr, 1.5); rrect(cr, row.x + 0.75, row.y + 0.75, row.w - 1.5, row.h - 1.5, 15); cairo_stroke(cr); }
+        dropRing(cr, row, 16, i);
         drawTile(cr, e, row.x + 14, row.y + 6, 36, 12, sel);
         text(cr, e.name, row.x + 62, row.y + (rowH - textHeight(e.name, 15, false)) / 2, 15, false, fg, e.hidden ? kHiddenInk : 1, (wide ? sizeX - 12 : row.x + row.w - 20) - (row.x + 62), 0);
         if (wide) {
@@ -421,6 +449,7 @@ void drawGrid(cairo_t* cr, const Rect& area) {
             const bool sel = isSelected(e), hov = hotIn(cell, area, Item, i), cur = pane().cursor == i && (!g.split || g.hitPane == g.activePane) && g.focus == 0;
             const Color base = color("surface_container");
             if (sel || hov) { src(cr, sel ? color("secondary_container") : mix(color("on_surface"), base, 0.07)); rrect(cr, cell.x, cell.y, cell.w, cell.h, 24); cairo_fill(cr); }
+            dropRing(cr, cell, 24, i);
             if (cur && !sel) { src(cr, color("outline_variant")); cairo_set_line_width(cr, 1.5); rrect(cr, cell.x + 0.75, cell.y + 0.75, cell.w - 1.5, cell.h - 1.5, 23); cairo_stroke(cr); }
             drawTile(cr, e, cell.x + (cell.w - tile) / 2, cell.y + 10, tile, 26, sel);
             const Color fg = color(sel ? "on_secondary_container" : "on_surface");
@@ -461,6 +490,7 @@ void drawCompact(cairo_t* cr, const Rect& area) {
                 rrect(cr, cell.x, cell.y, cell.w, cell.h, 10);
                 cairo_fill(cr);
             }
+            dropRing(cr, cell, 10, index);
             if (g.hitPane == g.activePane && p.cursor == index && !selected && g.focus == 0) {
                 src(cr, color("outline_variant"));
                 cairo_set_line_width(cr, 1.5);
@@ -671,14 +701,49 @@ void drawContent(cairo_t* cr, const Rect& card) {
     hot(area, Empty);
     if (p.view.empty()) {
         p.scroll = p.scrollMax = 0;
+        const bool emptyFolder = !p.loading && p.loadError.empty() && p.search.s.empty();
         const std::string msg = p.loading ? i18n::tr("Loading…") : !p.loadError.empty() ? p.loadError : !p.search.s.empty() ? i18n::tr("No file matches your search") : i18n::tr("This folder is empty");
-        text(cr, msg, area.x, area.y + area.h / 2 - 10, 16, false, color("on_surface_variant"), 0.8, area.w, 1);
+        if (!emptyFolder) text(cr, msg, area.x, area.y + area.h / 2 - 10, 16, false, color("on_surface_variant"), 0.8, area.w, 1);
+        else {  // an empty folder: a Material shape with an empty box, what it says, and two buttons to put something in it
+            const bool offer = !inTrash();
+            const double shape = 120, textH = 24, btnH = 40, group = shape + 20 + textH + (offer ? 24 + btnH : 0);
+            const double top = area.y + std::max(0.0, (area.h - group) / 2), cx = area.x + area.w / 2;
+            shapePath(cr, "Cookie9Sided", cx - shape / 2, top, shape);
+            src(cr, color("primary_container"));
+            cairo_fill(cr);
+            icon(cr, "box-minimalistic", cx - 30, top + shape / 2 - 30, 60, color("on_primary_container"));
+            text(cr, msg, area.x, top + shape + 20, 17, false, color("on_surface_variant"), 0.9, area.w, 1);
+            if (offer) {
+                const std::string leftLabel = i18n::tr("New file"), rightLabel = i18n::tr("New folder");
+                const double lw = textWidth(leftLabel, 15, true) + 48, rw = textWidth(rightLabel, 15, true) + 48, gap = 12, by = top + shape + 20 + textH + 24;
+                const Rect left{cx - (lw + gap + rw) / 2, by, lw, btnH}, right{left.x + lw + gap, by, rw, btnH};
+                // the left one only has a line around it, the right one is filled
+                const bool hl = hot(left, EmptyNewFile), hr = hot(right, EmptyNewFolder);
+                src(cr, color("outline"));
+                cairo_set_line_width(cr, 1.5);
+                rrect(cr, left.x + 0.75, left.y + 0.75, left.w - 1.5, left.h - 1.5, btnH / 2);
+                cairo_stroke(cr);
+                if (hl) { src(cr, color("primary"), 0.08); rrect(cr, left.x, left.y, left.w, left.h, btnH / 2); cairo_fill(cr); }
+                text(cr, leftLabel, left.x, left.y + (btnH - 20) / 2, 15, true, color("primary"), 1, left.w, 1);
+                src(cr, color("primary"));
+                rrect(cr, right.x, right.y, right.w, right.h, btnH / 2);
+                cairo_fill(cr);
+                if (hr) { src(cr, color("on_primary"), 0.12); rrect(cr, right.x, right.y, right.w, right.h, btnH / 2); cairo_fill(cr); }
+                text(cr, rightLabel, right.x, right.y + (btnH - 20) / 2, 15, true, color("on_primary"), 1, right.w, 1);
+            }
+        }
     } else if (p.mode == ViewMode::Icons) drawGrid(cr, area);
     else if (horizontal()) drawCompact(cr, area);
     else drawList(cr, area);
     drawScrollbar(cr, area);
     drawLasso(cr);
     drawStatus(cr, statusBar);
+    if (g.dndActive && g.dndOk && g.dndItem < 0 && g.dndPlace < 0 && g.dndPane == (g.hitPane >= 0 ? g.hitPane : g.activePane)) {  // dropping into the folder that is shown
+        src(cr, color("primary"));
+        cairo_set_line_width(cr, 2.5);
+        rrect(cr, card.x + 1.25, card.y + 1.25, card.w - 2.5, card.h - 2.5, kRadius - 1);
+        cairo_stroke(cr);
+    }
     if (operation) drawOperation(cr, {statusBar.x, statusBar.y + statusBar.h, statusBar.w, 40});
 }
 
