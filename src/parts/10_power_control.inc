@@ -561,7 +561,7 @@ void ccDrawDashboard(App& app, cairo_t* cr, PangoLayout* layout) {
     {
         const int total = app.updatesTotal;
         wide(CcUpdates, "download-square", "Updates", total < 0 ? "Not checked" : total == 0 ? "Up to date" : std::to_string(total) + " pending", total > 0, false);
-        wide(CcWall, "gallery", "Wallpaper", "Pick one", false, false);
+        wide(CcWall, "gallery", "Wallpaper", wallpaperTargetAvailable(app, C.wallpaperOutput) ? C.wallpaperOutput : "Pick one", false, false);
     }
 }
 
@@ -701,7 +701,7 @@ void runSystemUpdate(const App& app) {
 
 std::string focusedOutputName();  // (bar_popup_placement.inc)
 // forceSide: 1 opens it at the left of the screen, 2 at the right (a hot corner: on the side of the corner); 0 as usual (the right, or under the avatar).
-void openControlCenter(App& app, bool fromAvatar = false, int forceSide = 0) {
+void openControlCenter(App& app, bool fromAvatar = false, int forceSide = 0, const std::string& connector = {}) {
     if (app.cc.open()) return;
     closeSelector(app);
     closeLauncher(app);
@@ -713,7 +713,19 @@ void openControlCenter(App& app, bool fromAvatar = false, int forceSide = 0) {
     popStart(C.anim);
     C.surface = wl_compositor_create_surface(app.compositor);
     attachScale(app, C.scale, C.surface, [&app] { drawControlCenter(app); });
-    C.layer = zwlr_layer_shell_v1_get_layer_surface(app.layerShell, C.surface, nullptr, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "end4pC-control");
+    wl_output* selectedOutput = nullptr;
+    if (app.cfg.perMonitorWallpapers) {
+        const std::string target = fromAvatar && app.hoverBar ? app.hoverBar->connector :
+            !connector.empty() ? connector : focusedOutputName();
+        if (wallpaperTargetAvailable(app, target))
+            for (const auto& output : app.outputs)
+                if (output->connector == target) {
+                    C.wallpaperOutput = target;
+                    selectedOutput = output->output;
+                    break;
+                }
+    }
+    C.layer = zwlr_layer_shell_v1_get_layer_surface(app.layerShell, C.surface, selectedOutput, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "end4pC-control");
     const bool vert = sideBar(app), atBottom = app.cfg.barPosition == "bottom";
     constexpr uint32_t kB = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM, kT = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, kL = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, kR = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
     // From a key bind (not a click, not a hot corner) the setting says where it opens: the right, the left, or under the avatar of the bar of the focused screen.
@@ -721,7 +733,7 @@ void openControlCenter(App& app, bool fromAvatar = false, int forceSide = 0) {
     if (!fromAvatar && forceSide == 0 && !vert) {
         if (app.cfg.controlCenterShortcutPosition == "start") forceSide = 1;
         else if (app.cfg.controlCenterShortcutPosition == "widget") {
-            const std::string focused = focusedOutputName();
+            const std::string focused = C.wallpaperOutput.empty() ? focusedOutputName() : C.wallpaperOutput;
             for (const auto& candidate : app.bars)
                 if (!focused.empty() && candidate->connector == focused && hasSlot(*candidate, "avatar")) { avatarBar = candidate.get(); break; }
             if (!avatarBar) for (const auto& candidate : app.bars) if (hasSlot(*candidate, "avatar") && candidate->configured) { avatarBar = candidate.get(); break; }
@@ -782,9 +794,9 @@ void retractControlCenter(App& app) {
     drawControlCenter(app);
 }
 
-void toggleControlCenter(App& app, bool fromAvatar = false, int forceSide = 0) {
+void toggleControlCenter(App& app, bool fromAvatar = false, int forceSide = 0, const std::string& connector = {}) {
     ControlCenter& C = app.cc;
-    if (!C.open()) { openControlCenter(app, fromAvatar, forceSide); return; }
+    if (!C.open()) { openControlCenter(app, fromAvatar, forceSide, connector); return; }
     if (popIsOut(C.anim)) {
         popReverse(C.anim, std::chrono::steady_clock::now());
         drawControlCenter(app);
@@ -887,7 +899,12 @@ void ccClick(App& app) {
         case CcMute: runDetached({"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"}); break;
         case CcBright: case CcVol: C.drag = id; ccMotion(app); return;
         case CcUpdates: closeControlCenter(app); runUpdatesTerminal(app); return;
-        case CcWall: closeControlCenter(app); toggleSelector(app); return;
+        case CcWall: {
+            const std::string target = C.wallpaperOutput;
+            closeControlCenter(app);
+            toggleSelector(app, target);
+            return;
+        }
         default: break;
     }
     drawControlCenter(app);

@@ -71,6 +71,7 @@ CollageLookup lookupCollageImage(const std::string& path, int w, int h, bool blo
 
 void pruneCollageCache(const App& app, const std::string& oldPath, const CollageSpec& oldCollage) {
     std::set<std::string> keep{app.wallpaper, oldPath};
+    for (const auto& [connector, path] : app.monitorWallpapers) keep.insert(path);
     for (const std::string& p : collageImagePaths(oldCollage)) keep.insert(p);
     for (const std::string& p : collageImagePaths(collageNow(app))) keep.insert(p);
     std::lock_guard<std::mutex> lock(g_collageMutex);
@@ -198,7 +199,7 @@ cairo_surface_t* collageRenderSurface(const std::string& wallpaper, int w, int h
 bool collageReady(const Bar& bar, const App& app) {
     const CollageSpec spec = collageNow(app);
     std::vector<std::string> paths = collageImagePaths(spec);
-    paths.push_back(app.wallpaper);
+    paths.push_back(wallpaperForOutput(app, bar.connector));
     paths.push_back(collagePrimaryImage(spec));
     bool ready = true;
     const double ds = std::max(1.0, bar.wpScale.factor());  // (the size paintCollage asks for)
@@ -210,7 +211,7 @@ bool collageReady(const Bar& bar, const App& app) {
 
 void collagePaintNow(cairo_t* cr, Bar& bar, App& app) {
     const Color bg = app.color("surface");
-    paintCollage(cr, bar.wpW, bar.wpH, app.wallpaper, withBarInsets(collageNow(app), bar, app), bg.r, bg.g, bg.b, false);
+    paintCollage(cr, bar.wpW, bar.wpH, wallpaperForOutput(app, bar.connector), withBarInsets(collageNow(app), bar, app), bg.r, bg.g, bg.b, false);
 }
 
 void collageSync(App& app) {

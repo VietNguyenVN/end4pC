@@ -120,6 +120,7 @@ void paintWallpaperFrame(Bar& bar, App& app, cairo_surface_t* from, cairo_surfac
         }
     }
     cairo_destroy(cr);
+    if (e >= 1.0 && bar.bdSurface) backdropSetPicture(bar, hf.surface);
     wl_buffer* buffer = hidpi::buffer(hf, app.shm);
     if (!buffer) return;
     wl_buffer_add_listener(buffer, &kBufferListener, &bar);
@@ -173,45 +174,75 @@ std::string wallpaperTransitionKind(const App& app) {
     return kWallpaperTransitions[1 + std::rand() % (n - 1)];
 }
 
+void transitionWallpaperOnBar(App& app, Bar& bar, const std::string& fromPath, const std::string& toPath,
+                              const CollageSpec& oldCollage, const CollageSpec& nowCollage, const std::string& kind) {
+    if (!bar.wpSurface || bar.wpW == 0 || bar.wpH == 0) return;
+    cancelWallpaperAnim(bar);
+    if (fromPath != toPath && bar.cwpFull) { cairo_surface_destroy(bar.cwpFull); bar.cwpFull = nullptr; }
+    if (kind == "none" || fromPath.empty() || (fromPath == toPath && oldCollage == nowCollage) || g_wpWakeWrite < 0) {
+        drawWallpaper(bar, app);
+        return;
+    }
+    const Color bg = app.color("surface");
+    auto job = std::make_shared<WpJob>();
+    job->fromPath = fromPath;
+    job->toPath = toPath;
+    job->fromCollage = withBarInsets(oldCollage, bar, app);
+    job->toCollage = withBarInsets(nowCollage, bar, app);
+    job->w = bar.wpW;
+    job->h = bar.wpH;
+    job->scale = bar.wpScale.factor();
+    job->cwp = cwpParams(app);
+    job->bgR = bg.r; job->bgG = bg.g; job->bgB = bg.b;
+    job->serial = app.wpSerial;
+    job->kind = kind;
+    job->ms = app.cfg.wallpaperTransitionMs;
+    bar.wpJob = job;
+    for (int which = 0; which < 2; which++)
+        std::thread([job, which] {
+            const bool isOld = which == 0;
+            cairo_surface_t* surf = renderWallpaperSurface(isOld ? job->fromPath : job->toPath, job->w, job->h, job->scale, job->bgR, job->bgG, job->bgB,
+                                                           job->cwp, isOld ? job->fromCollage : job->toCollage);
+            (isOld ? job->from : job->to) = surf;
+            job->pending--;
+            (void)!write(g_wpWakeWrite, "x", 1);
+        }).detach();
+}
+
 void transitionWallpaper(App& app, const std::string& oldPath, CollageSpec oldCollage, const std::string& kind) {
     const CollageSpec nowCollage = collageNow(app);
     pruneCollageCache(app, oldPath, oldCollage);
     app.collageShown = nowCollage;
-    if (kind == "none" || oldPath.empty() || (oldPath == app.wallpaper && oldCollage == nowCollage) || g_wpWakeWrite < 0) {
-        for (auto& b : app.bars) cancelWallpaperAnim(*b);
-        redrawWallpapers(app);
-        return;
+    ++app.wpSerial;
+    for (auto& bar : app.bars) {
+        const auto& from = app.cfg.perMonitorWallpapers
+            ? monitor_wallpapers::resolve(app.monitorWallpapers, bar->connector, oldPath) : oldPath;
+        transitionWallpaperOnBar(app, *bar, from, wallpaperForOutput(app, bar->connector), oldCollage, nowCollage, kind);
     }
-    const uint64_t serial = ++app.wpSerial;
-    const Color bg = app.color("surface");
-    for (auto& b : app.bars) {
-        Bar& bar = *b;
-        if (!bar.wpSurface || bar.wpW == 0 || bar.wpH == 0) continue;
-        cancelWallpaperAnim(bar);
-        auto job = std::make_shared<WpJob>();
-        job->fromPath = oldPath;
-        job->toPath = app.wallpaper;
-        job->fromCollage = withBarInsets(oldCollage, bar, app);
-        job->toCollage = withBarInsets(nowCollage, bar, app);
-        job->w = bar.wpW;
-        job->h = bar.wpH;
-        job->scale = bar.wpScale.factor();
-        job->cwp = cwpParams(app);
-        job->bgR = bg.r; job->bgG = bg.g; job->bgB = bg.b;
-        job->serial = serial;
-        job->kind = kind;
-        job->ms = app.cfg.wallpaperTransitionMs;
-        bar.wpJob = job;
-        for (int which = 0; which < 2; which++)
-            std::thread([job, which] {
-                const bool isOld = which == 0;
-                cairo_surface_t* surf = renderWallpaperSurface(isOld ? job->fromPath : job->toPath, job->w, job->h, job->scale, job->bgR, job->bgG, job->bgB,
-                                                               job->cwp, isOld ? job->fromCollage : job->toCollage);
-                (isOld ? job->from : job->to) = surf;
-                job->pending--;
-                (void)!write(g_wpWakeWrite, "x", 1);
-            }).detach();
+}
+
+bool wallpaperTargetAvailable(const App& app, const std::string& connector) {
+    return app.cfg.perMonitorWallpapers && !connector.empty() &&
+        (app.outputs.size() > 1 || app.monitorWallpapers.contains(connector));
+}
+
+bool setMonitorWallpaper(App& app, const std::string& connector, const std::string& path) {
+    if (!app.cfg.perMonitorWallpapers || connector.empty()) return false;
+    const std::string previous = wallpaperForOutput(app, connector);
+    auto next = app.monitorWallpapers;
+    next[connector] = path;
+    if (next == app.monitorWallpapers) return true;
+    if (!monitor_wallpapers::save(stateDir() + "/wallpapers-by-monitor.txt", next)) return false;
+    app.monitorWallpapers = std::move(next);
+    const auto& current = wallpaperForOutput(app, connector);
+    if (previous != current) {
+        const CollageSpec collage = collageNow(app);
+        for (auto& bar : app.bars)
+            if (bar->connector == connector)
+                transitionWallpaperOnBar(app, *bar, previous, current, collage, collage, wallpaperTransitionKind(app));
     }
+    syncWallpaperPalette(app);
+    return true;
 }
 
 void changeWallpaper(App& app, const std::string& path) {
@@ -726,7 +757,7 @@ void cwpStart(App& app, bool entering) {
     const Color bg = app.color("surface");
     cwpFree(app);
     for (auto& b : app.bars)
-        if (b->wpSurface && b->wpW > 0 && b->wpH > 0) b->cwpFull = renderWallpaperSurface(app.wallpaper, b->wpW, b->wpH, b->wpScale.factor(), bg.r, bg.g, bg.b, CwpParams{}, CollageSpec{});
+        if (b->wpSurface && b->wpW > 0 && b->wpH > 0) b->cwpFull = renderWallpaperSurface(wallpaperForOutput(app, b->connector), b->wpW, b->wpH, b->wpScale.factor(), bg.r, bg.g, bg.b, CwpParams{}, CollageSpec{});
     app.cwpA.active = true;
     app.cwpA.from = app.cwpA.p = entering ? 1 : 0;
     app.cwpA.to = entering ? 0 : 1;
@@ -774,6 +805,20 @@ void applyConfig(App& app) {
     }
     refreshWsApps(app);
     collageSync(app);
+    syncWallpaperPalette(app);
+    static bool perMonitorWallpapers = app.cfg.perMonitorWallpapers;
+    if (perMonitorWallpapers != static_cast<bool>(app.cfg.perMonitorWallpapers)) {
+        perMonitorWallpapers = app.cfg.perMonitorWallpapers;
+        const CollageSpec collage = collageNow(app);
+        for (auto& bar : app.bars) {
+            const auto& assigned = monitor_wallpapers::resolve(app.monitorWallpapers, bar->connector, app.wallpaper);
+            if (assigned == app.wallpaper) continue;
+            const auto& from = perMonitorWallpapers ? app.wallpaper : assigned;
+            transitionWallpaperOnBar(app, *bar, from, wallpaperForOutput(app, bar->connector),
+                                     collage, collage, wallpaperTransitionKind(app));
+        }
+        if (app.sel.open()) drawSelector(app);
+    }
     applyUiBackground(app);
     {
         static std::string lastUiBackground;

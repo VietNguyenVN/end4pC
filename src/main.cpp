@@ -88,6 +88,7 @@
 #include "ext-image-capture-source-v1-client-protocol.h"
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include "hidpi.h"
+#include "monitor_wallpapers.h"
 #include "notify_dbus.h"
 #include "polkit_dbus.h"
 #include "tray_dbus.h"
@@ -221,7 +222,8 @@ void printUsage() {
         "\n"
         "Panels and popups (no argument: toggle):\n"
         "  launcher [toggle|open|close|clipboard|emoji|query <text>]   the launcher; clipboard/emoji open it in that mode\n"
-        "  selector [toggle|open|close]     the wallpaper selector     control [toggle|open|close|wifi|bt]   the control center\n"
+        "  selector [toggle|open|close|--all|--monitor CONNECTOR]   the wallpaper selector\n"
+        "  control [toggle|open|close|wifi|bt]   the control center\n"
         "  media [toggle|open|close]        the media player           panel [toggle|open|close]            the notification panel\n"
         "  power [toggle|open|close]        the power menu             switcher [open|next|prev|commit|close]  the window switcher\n"
         "  clockpanel|weatherpanel|aipanel|respanel|batterypanel [toggle|open|close|tab N]   the popups of the bar's widgets\n"
@@ -297,6 +299,18 @@ int main(int argc, char** argv) {
         const std::string first = argv[1];
         if (first == "--version" || first == "-v" || first == "version") { std::puts("end4pC " END4PC_VERSION); return 0; }
         if (first == "update" || first == "--update") return runUpdate(argc - 2, argv + 2);
+        if (first == "selector" && argc > 2) {
+            const std::string action = argv[2];
+            if (argc == 3 && (action == "toggle" || action == "open" || action == "close" || action == "--all"))
+                return clientMain(first + " " + action);
+            if (argc == 4 && action == "--monitor") {
+                const std::string connector = argv[3];
+                if (!connector.empty() && connector.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.:+") == std::string::npos)
+                    return clientMain(first + " --monitor " + connector);
+            }
+            std::fputs("usage: end4pC selector [toggle|open|close|--all|--monitor CONNECTOR]\n", stderr);
+            return 1;
+        }
         return clientMain(first);
     }
     {
@@ -353,6 +367,8 @@ int main(int argc, char** argv) {
     readPeripherals(app);
     loadColors(app);
     app.wallpaper = currentWallpaper();
+    if (!app.cfg.perMonitorWallpapers || app.cfg.wallpaperPrimaryMonitor.empty()) app.paletteWallpaper = app.wallpaper;
+    app.monitorWallpapers = monitor_wallpapers::load(stateDir() + "/wallpapers-by-monitor.txt");
     videoWallpaper("restore");
 
     int inoFd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
@@ -453,6 +469,7 @@ int main(int argc, char** argv) {
     refreshActiveWorkspace(app);
     refreshOccupied(app);
     refreshMonitorWorkspaces(app);
+    syncWallpaperPalette(app);
     refreshWsApps(app);
     timersLoad();
     timeZoneSync(app);  // (the zone it starts with is the one to compare with)

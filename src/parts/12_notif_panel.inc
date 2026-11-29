@@ -570,6 +570,22 @@ bool selectorKey(App& app, uint32_t key) {
         if (key == kKeyEnter || key == kKeyKpEnter) { doTrash(app); drawSelector(app); }
         return true;
     }
+    if (sel.wallpaperMenuOpen) {
+        const auto geom = selGeom(sel);
+        std::vector<int> rows;
+        for (size_t i = 0; i < geom.targets.size(); ++i)
+            if (geom.targets[i].w > 0) rows.push_back(41 + static_cast<int>(i));
+        const auto current = std::find(rows.begin(), rows.end(), sel.hoverBtn);
+        if (!rows.empty() && (key == kKeyUp || key == kKeyDown)) {
+            const int slot = current == rows.end() ? (key == kKeyDown ? -1 : static_cast<int>(rows.size())) :
+                static_cast<int>(current - rows.begin());
+            sel.hoverBtn = rows[std::clamp(slot + (key == kKeyDown ? 1 : -1), 0, static_cast<int>(rows.size()) - 1)];
+        } else if (current != rows.end() && (key == kKeyEnter || key == kKeyKpEnter)) {
+            chooseWallpaperTarget(app, sel.hoverBtn - 41);
+        }
+        drawSelector(app);
+        return true;
+    }
     if (key == 111 && sel.onlineProvider.empty() && !sel.keyPanel) {
         const int idx = sel.kbFocus ? sel.focusIdx : sel.hoverTile;
         if (idx >= 0 && idx < static_cast<int>(sel.files.size()) && !isFolderTile(sel.files[idx])) { askTrash(app, sel.files[idx]); drawSelector(app); }
@@ -661,8 +677,7 @@ bool selectorKey(App& app, uint32_t key) {
         case kKeyEnter:
         case kKeyKpEnter:
             if (isFolderTile(sel.files[cur])) { openFolderTile(app, sel.files[cur]); return true; }
-            if (isOnlineTile(sel.files[cur])) { if (const OnlineItem* oi = onlineItemFor(sel, sel.files[cur])) onlineDownload(app, *oi, true); }
-            else applyTheme(app, sel.files[cur]);
+            chooseSelectorWallpaper(app, sel.files[cur]);
             sel.kbFocus = true;
             drawSelector(app);
             return true;

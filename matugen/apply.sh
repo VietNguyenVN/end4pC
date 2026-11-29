@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Usage: apply.sh /path/to/wallpaper [dark|light] [scheme-type] [#accent] [theme [primary [secondary [tertiary]]]]
+# Usage: apply.sh WALLPAPER [MODE TYPE ACCENT THEME PRIMARY SECONDARY TERTIARY [PALETTE_IMAGE [record|palette-only]]]
+# The shell can supply an independent palette image and manage the running desktop itself.
 # A theme (a name in schemes/ or ~/.local/share/end4pC/themes/) replaces the generated palette: the wallpaper only decides the picture.
 # Writes the wallpaper path and regenerates the palette; the running shell picks it up via inotify.
 # With an accent colour the palette is built from that colour instead of the wallpaper.
@@ -10,6 +11,8 @@ type="${3:-scheme-neutral}"
 accent="${4:-}"
 theme="${5:-}"
 picks=("${6:-}" "${7:-}" "${8:-}")  # accent names inside the theme
+source_image="$(realpath "${9:-$wall}")"
+action="${10:-external}"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/end4pC"
 mkdir -p "$state/generated"
 cfg="$HOME/.config/end4pC/matugen/config.toml"
@@ -20,14 +23,16 @@ elif [[ "$accent" =~ ^#[0-9a-fA-F]{6}$ ]]; then
     [ "$type" = scheme-neutral ] && type=scheme-tonal-spot
     matugen color hex "$accent" --mode "$mode" --type "$type" -c "$cfg" >/dev/null
 else
-    matugen --source-color-index 0 image "$wall" --mode "$mode" --type "$type" -c "$cfg" >/dev/null
+    matugen --source-color-index 0 image "$source_image" --mode "$mode" --type "$type" -c "$cfg" >/dev/null
 fi
-printf '%s\n' "$wall" > "$state/wallpaper.txt"
-# Tell a running shell (the binary is usually not in PATH, so try the build too). The selector already does this
-# itself; this keeps the script useful from a terminal.
-bin="$(command -v end4pC || true)"
-[ -n "$bin" ] || bin="$HOME/.config/end4pC/build/end4pC"
-"$bin" wallpaper "$wall" >/dev/null 2>&1 || true
+if [[ "$action" != palette-only ]]; then
+    printf '%s\n' "$wall" > "$state/wallpaper.txt"
+fi
+if [[ "$action" == external ]]; then
+    bin="$(command -v end4pC || true)"
+    [ -n "$bin" ] || bin="$HOME/.config/end4pC/build/end4pC"
+    "$bin" wallpaper "$wall" >/dev/null 2>&1 || true
+fi
 # The palette written for the other programs (kitty...): only the templates switched on in Settings -> Appearance -> Templates.
 python3 -I "$HOME/.config/end4pC/scripts/templates.py" >/dev/null 2>&1 || true
 # The user's own matugen templates (~/.config/matugen/config.toml, for the apps the shell has no template for): the same wallpaper,
@@ -43,6 +48,6 @@ if [ -f "$user_cfg" ] && command -v matugen >/dev/null 2>&1; then
         [ "$type" = scheme-neutral ] && type=scheme-tonal-spot
         matugen color hex "$src" --mode "$mode" --type "$type" -c "$user_cfg" >/dev/null 2>&1 || true
     else
-        matugen --source-color-index 0 image "$wall" --mode "$mode" --type "$type" -c "$user_cfg" >/dev/null 2>&1 || true
+        matugen --source-color-index 0 image "$source_image" --mode "$mode" --type "$type" -c "$user_cfg" >/dev/null 2>&1 || true
     fi
 fi

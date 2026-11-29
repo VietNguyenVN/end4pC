@@ -401,6 +401,8 @@ struct Config {
     std::string wallpaperTransition = "fade";
     std::string selectorFolders = "sidebar";  // where the wallpaper selector shows the folders: sidebar, or tiles of the grid (first / last)
     int wallpaperTransitionMs = 700;
+    int perMonitorWallpapers = 0;
+    std::string wallpaperPrimaryMonitor;
     int wallpaperAuto = 0;
     int wallpaperAutoFavs = 0;
     int wallpaperAutoMin = 30;
@@ -719,6 +721,7 @@ struct CcRadioJobs {
 using IconMaskCache = std::map<std::string, cairo_surface_t*>;
 
 struct ControlCenter {
+    std::string wallpaperOutput;
     IconMaskCache icons;
     int tickId = 0;
     std::chrono::steady_clock::time_point tickSince{};
@@ -855,6 +858,9 @@ struct Selector {
     int hoverTile = -1, hoverChip = -1, hoverMode = -1;
     int hoverNav = -1, hoverBtn = -1;
     bool overGrid = false;
+    bool wallpaperMenuOpen = false;
+    std::string wallpaperTarget;
+    std::vector<std::string> wallpaperTargets;
     int focusIdx = -1;
     bool kbFocus = false;
     std::vector<Rect> chipRects;
@@ -1224,6 +1230,7 @@ struct AudioMenu {
 };
 
 struct DesktopMenu {
+    std::string connector;
     wl_surface* surface = nullptr;
     hidpi::SurfaceScale scale;
     BlurSurface blur;
@@ -2010,6 +2017,8 @@ struct App {
     std::map<std::string, Color> colors;
     std::map<std::string, Color> rawColors;
     std::string wallpaper;
+    monitor_wallpapers::Paths monitorWallpapers;
+    std::string paletteWallpaper;
 
     Color color(const char* name) const {
         auto it = colors.find(name);
@@ -2055,7 +2064,7 @@ constexpr int kNotifCountW = 20;
 
 void focusWorkspace(int id);
 void updateCursor(App& app);
-void toggleSelector(App& app);
+void toggleSelector(App& app, const std::string& connector = {});
 void openCapture(App& app, bool record = false, int autoAct = 0);
 void closeAllPopups(App& app);
 bool anyPopupOpen(const App& app);

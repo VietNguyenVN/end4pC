@@ -840,10 +840,28 @@ void runScreenshot(const App& app, const char* mode) {
     runDetached({script.c_str(), mode, hex, app.cfg.screenshotDir.empty() ? "-" : app.cfg.screenshotDir.c_str(), app.cfg.screenshotCopy ? "1" : "0"});
 }
 
-void runPalette(const App& app, const std::string& wallpaper) {
+const std::string& wallpaperPaletteSource(const App& app, const std::string& shared) {
+    const auto& setting = app.cfg.wallpaperPrimaryMonitor;
+    const auto& primary = setting == "focused" ? app.monitorWorkspaces.focusedConnector : setting;
+    if (app.cfg.perMonitorWallpapers && !primary.empty() && shared.find("/end4pC/video-stills/") == std::string::npos &&
+        std::any_of(app.outputs.begin(), app.outputs.end(), [&](const auto& output) { return output->connector == primary; }))
+        return monitor_wallpapers::resolve(app.monitorWallpapers, primary, shared);
+    return shared;
+}
+
+void runPalette(App& app, const std::string& wallpaper, bool recordWallpaper = false) {
+    const std::string& source = wallpaperPaletteSource(app, wallpaper);
+    if (source.empty()) return;
+    app.paletteWallpaper = source;
     const std::string script = assetsDir() + "/../matugen/apply.sh";
-    runDetached({script.c_str(), wallpaper.c_str(), app.cfg.colorMode.c_str(), app.cfg.colorScheme.c_str(), app.cfg.accent.c_str(), app.cfg.theme.c_str(),
-               app.cfg.themePrimary.c_str(), app.cfg.themeSecondary.c_str(), app.cfg.themeTertiary.c_str()});
+    runDetached({script.c_str(), (wallpaper.empty() ? source : wallpaper).c_str(), app.cfg.colorMode.c_str(), app.cfg.colorScheme.c_str(),
+                 app.cfg.accent.c_str(), app.cfg.theme.c_str(), app.cfg.themePrimary.c_str(), app.cfg.themeSecondary.c_str(),
+                 app.cfg.themeTertiary.c_str(), source.c_str(), recordWallpaper ? "record" : "palette-only"});
+}
+
+void syncWallpaperPalette(App& app) {
+    if (wallpaperPaletteSource(app, app.wallpaper) != app.paletteWallpaper)
+        runPalette(app, app.wallpaper);
 }
 
 // Video wallpapers (scripts/video_wallpaper.sh, mpvpaper). videoStill: the first frame of the video as a picture, cached; "" if it cannot be made.
@@ -908,7 +926,7 @@ bool readMicMuted() { return cmdFirstLine("wpctl get-volume @DEFAULT_AUDIO_SOURC
 void toggleOsk(App& app);  // (14v_osk.inc)
 void openQrCard(App& app, const std::string& text);  // (14w_qr_card.inc)
 void closeQrCard(App& app);
-void quickAction(App& app, int index) {
+void quickAction(App& app, int index, const std::string& connector = {}) {
     if (index == kQaPicker) {
         runDetached({"hyprpicker", "-a"});
     } else if (index == kQaRecord) {
@@ -917,7 +935,7 @@ void quickAction(App& app, int index) {
     } else if (index == kQaScreenshot) {
         openCapture(app);
     } else if (index == kQaWallpaper) {
-        toggleSelector(app);
+        toggleSelector(app, connector);
     } else if (index == kQaMic) {
         runDetached({"wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"});
         app.micMuted = !app.micMuted;
