@@ -244,8 +244,7 @@ int hyprFactor(const std::string& key) { auto it = hyprFactors().find(key.substr
 std::vector<Row> hyprRows() {
     std::vector<Row> r = {
         {DisplayMap, "mon:map", "Arrangement", "Drag a screen to place it. It snaps to the edges of the others; hold Shift to place it freely.", {}},
-        {Choice, "wallpaperPrimaryMonitor", "Primary monitor", "Choose which wallpaper supplies shell colors.", {}},
-        {Choice, "mon:select", "Screen", "Which screen the options below are about.", {}},
+        {Choice, "mon:select", "Display to configure", "Choose the display for resolution, scale, orientation, and position.", {}},
         {Toggle, "mon:enabled", "Enabled", "Turn this screen on or off. The last screen on cannot be turned off."},
         {Split, "mon:mode", "Resolution and refresh rate", "The modes this screen offers.", {}},
         {Choice, "mon:scale", "Scale", "Makes everything bigger (above 1) or smaller on this screen.", {{"1", "1"}, {"1.25", "1.25"}, {"1.5", "1.5"}, {"1.75", "1.75"}, {"2", "2"}}},
@@ -253,6 +252,7 @@ std::vector<Row> hyprRows() {
         {Text, "mon:position", "Position", "Where this screen sits in the layout, as XxY, like 1920x0 for one to the right of a 1920 wide screen."},
         {Choice, "mon:bitdepth", "Bit depth", "10 bit shows smoother colors, if the screen and the cable can do it.", {{"8", "8 bit"}, {"10", "10 bit"}}},
         {Split, "mon:cm", "Color management", "How colors are handled on this screen. Auto is right for most.", {{"auto", "Auto"}, {"srgb", "sRGB"}, {"wide", "Wide"}, {"edid", "EDID"}, {"hdr", "HDR"}, {"hdredid", "HDR (EDID)"}}},
+        {Choice, "wallpaperPrimaryMonitor", "Wallpaper color source", "Use a monitor’s wallpaper or the default wallpaper to generate the shell colors.", {}},
         {Choice, "hypr:general:layout", "Tiling layout", "How windows share the screen.", {{"dwindle", "Dwindle"}, {"master", "Master"}, {"scrolling", "Scrolling"}}},
         {Toggle, "hypr:dwindle:preserve_split", "Preserve split direction", "Dwindle: keep a split's direction when windows come and go."},
         {Toggle, "hypr:dwindle:smart_split", "Smart split", "Dwindle: split on the side of the window the cursor is nearest to."},
@@ -1240,8 +1240,9 @@ void loadScreens() {
         }
     }
     if (Row* r = hyprRow("wallpaperPrimaryMonitor")) {
-        r->opts = {{"", "Shared wallpaper"}, {"focused", "Focused monitor"}};
+        r->opts.clear();
         for (const auto& name : g_screens) r->opts.push_back({name, name});
+        r->opts.push_back({"", "Default wallpaper"});
     }
     if (Row* r = hyprRow("lockScreens")) {
         r->opts = {{"", "All screens"}};
@@ -4137,7 +4138,9 @@ void drawPageBody(cairo_t* cr, int pi, double scroll, bool live) {
                 }
             }
         } else if (r.kind == Choice) {
-            const std::string cur = valStr(r);
+            std::string cur = valStr(r);
+            if (r.key == "wallpaperPrimaryMonitor" && std::find(g_screens.begin(), g_screens.end(), cur) == g_screens.end())
+                cur.clear();
             const auto selected = r.key == "lockScreens" ? splitOn(cur, ',') : std::vector<std::string>{};
             for (size_t o = 0; o < r.opts.size(); o++) {
                 Rect c = rl.chips[o];
