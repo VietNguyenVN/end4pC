@@ -841,8 +841,7 @@ void runScreenshot(const App& app, const char* mode) {
 }
 
 const std::string& wallpaperPaletteSource(const App& app, const std::string& shared) {
-    const auto& setting = app.cfg.wallpaperPrimaryMonitor;
-    const auto& primary = setting == "focused" ? app.monitorWorkspaces.focusedConnector : setting;
+    const auto& primary = app.cfg.wallpaperPrimaryMonitor;
     if (app.cfg.perMonitorWallpapers && !primary.empty() && shared.find("/end4pC/video-stills/") == std::string::npos &&
         std::any_of(app.outputs.begin(), app.outputs.end(), [&](const auto& output) { return output->connector == primary; }))
         return monitor_wallpapers::resolve(app.monitorWallpapers, primary, shared);
