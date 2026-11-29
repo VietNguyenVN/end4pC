@@ -252,12 +252,17 @@ cairo_surface_t* thumbFor(App& app, const std::string& path) {
     return nullptr;
 }
 
+const std::string& selectorWallpaper(const App& app) {
+    return app.sel.wallpaperTarget.empty() ? app.wallpaper : wallpaperForOutput(app, app.sel.wallpaperTarget);
+}
+
 cairo_surface_t* heroFor(App& app) {
     Selector& sel = app.sel;
-    if (sel.heroPath != app.wallpaper) {
+    const auto& wallpaper = selectorWallpaper(app);
+    if (sel.heroPath != wallpaper) {
         if (sel.hero) cairo_surface_destroy(sel.hero);
         sel.hero = nullptr;
-        sel.heroPath = app.wallpaper;
+        sel.heroPath = wallpaper;
         sel.heroW = sel.heroH = 0;
         if (!sel.heroPath.empty()) gdk_pixbuf_get_file_info(sel.heroPath.c_str(), &sel.heroW, &sel.heroH);
     }
@@ -301,7 +306,11 @@ std::string dirName(const std::string& path) { return path.substr(0, path.rfind(
 void drawSelector(App& app);
 void applyTheme(App& app, const std::string& wallpaper);
 
-struct OnlineEvent { std::string kind, provider, text, id; int gen = 0; bool append = false, apply = false; };
+struct WallpaperDestination {
+    std::string connector;
+};
+void applyWallpaperDestination(App& app, const std::string& wallpaper, const WallpaperDestination& destination);
+struct OnlineEvent { std::string kind, provider, text, id; int gen = 0; bool append = false, apply = false; WallpaperDestination destination{}; };
 std::mutex g_onMx;
 std::vector<OnlineEvent> g_onEvents;
 int g_onlineFd = -1, g_onlineWrite = -1;
@@ -434,7 +443,7 @@ void onlineSaveKey(App& app) {
     }).detach();
 }
 
-void onlineDownload(App& app, const OnlineItem& it, bool apply) {
+void onlineDownload(App& app, const OnlineItem& it, bool apply, WallpaperDestination destination = {}) {
     Selector& sel = app.sel;
     const std::string tag = sel.onlineProvider + ":" + it.id;
     if (!sel.downloading.insert(tag).second) return;
@@ -447,14 +456,14 @@ void onlineDownload(App& app, const OnlineItem& it, bool apply) {
         if (access(have.c_str(), R_OK) != 0) continue;
         sel.downloading.erase(tag);
         if (std::find(sel.allFiles.begin(), sel.allFiles.end(), have) == sel.allFiles.end()) sel.allFiles.insert(sel.allFiles.begin(), have);
-        if (apply) applyTheme(app, have);
+        if (apply) applyWallpaperDestination(app, have, destination);
         else sel.onlineNote = "Saved " + baseName(have, false);
         return;
     }
     const OnlineItem item = it;
     std::thread([=] {
         const std::string out = captureArgv({"python3", "-I", script, "--download", provider, item.id, item.full, item.dl, dest});
-        onlinePost({"download", provider, firstLine(out), item.id, 0, false, apply});
+        onlinePost({"download", provider, firstLine(out), item.id, 0, false, apply, destination});
     }).detach();
 }
 
@@ -485,7 +494,7 @@ void onlineDrain(App& app) {
             if (ev.text.empty() || ev.text.rfind("error", 0) == 0) { sel.onlineError = ev.text.empty() ? "The download failed." : ev.text.substr(ev.text.find(' ') == std::string::npos ? 0 : ev.text.find(' ') + 1); }
             else {
                 sel.allFiles.insert(sel.allFiles.begin(), ev.text);
-                if (ev.apply) applyTheme(app, ev.text);
+                if (ev.apply) applyWallpaperDestination(app, ev.text, ev.destination);
                 else sel.onlineNote = "Saved " + baseName(ev.text, false);
             }
         } else if (!sel.open()) {
@@ -597,7 +606,8 @@ void rebuildSelectorList(App& app) {
 struct SelGeom {
     Rect search, hero, light, dark, shuffle, fav, folder, pick, close;
     Rect keyCard, keyInput, keyEye, keySave, keyOpen, change, retry;
-    Rect dlgCard, dlgPreview, dlgCancel, dlgOk;
+    Rect dlgCard, dlgPreview, dlgCancel, dlgOk, targetButton, targetMenu;
+    std::vector<Rect> targets;
     std::vector<Rect> nav;
     std::vector<std::pair<double, std::string>> labels;
     std::vector<Rect> sortChips, resChips;
@@ -611,6 +621,23 @@ SelGeom selGeom(const Selector& sel) {
     g.hero = {double(kMainX), double(kHeroY), double(kMainW), double(kHeroH)};
     const double by0 = g.hero.y + g.hero.h - 28 - 46, right = g.hero.x + g.hero.w - 28;
     g.pick = {right - 46, by0, 46, 46};
+    if (!sel.wallpaperTargets.empty() && !sel.keyPanel) {
+        g.targetButton = {g.search.x + g.search.w - 192, g.search.y + 4, 188, 36};
+        if (sel.wallpaperMenuOpen) {
+            constexpr int rowsPerColumn = 15;
+            const int count = static_cast<int>(sel.wallpaperTargets.size());
+            const int rows = std::min(count, rowsPerColumn), cols = std::max(1, (count + rowsPerColumn - 1) / rowsPerColumn);
+            const double columnW = std::min(252.0, (kMainW - 40.0) / cols);
+            const double width = 16 + cols * columnW;
+            const double x = g.targetButton.x + g.targetButton.w - width, y = g.targetButton.y + g.targetButton.h + 7;
+            const double listY = y + 52;
+            g.targetMenu = {x, y, width, listY - y + 34 * rows + 8};
+            g.targets.resize(count + 1);
+            g.targets[0] = {x + 8, y + 8, width - 16, 36};
+            for (int i = 0; i < count; ++i)
+                g.targets[i + 1] = {x + 8 + i / rowsPerColumn * columnW, listY + i % rowsPerColumn * 34, columnW, 34};
+        }
+    }
     const double my = kSelH - 12 - 16 - 46;
     g.light = {24, my, 96, 46};
     g.dark = {120, my, 96, 46};
@@ -681,6 +708,13 @@ SelHit selectorHit(const Selector& sel, double x, double y) {
         else if (g.dlgCancel.contains(x, y)) h.btn = 14;
         return h;
     }
+    if (g.targetButton.w > 0 && g.targetButton.contains(x, y)) { h.btn = 39; return h; }
+    if (sel.wallpaperMenuOpen && g.targetMenu.w > 0 && g.targetMenu.contains(x, y)) {
+        h.btn = 40;
+        for (size_t i = 0; i < g.targets.size(); ++i)
+            if (g.targets[i].w > 0 && g.targets[i].contains(x, y)) { h.btn = 41 + static_cast<int>(i); break; }
+        return h;
+    }
     if (g.light.contains(x, y)) h.mode = 0;
     else if (g.dark.contains(x, y)) h.mode = 1;
     const bool online = !sel.onlineProvider.empty();
@@ -721,6 +755,18 @@ SelHit selectorHit(const Selector& sel, double x, double y) {
     return h;
 }
 
+void refreshWallpaperTargets(App& app) {
+    auto& sel = app.sel;
+    sel.wallpaperTargets.clear();
+    for (const auto& output : app.outputs)
+        if (wallpaperTargetAvailable(app, output->connector))
+            sel.wallpaperTargets.push_back(output->connector);
+    std::sort(sel.wallpaperTargets.begin(), sel.wallpaperTargets.end());
+    if (std::find(sel.wallpaperTargets.begin(), sel.wallpaperTargets.end(), sel.wallpaperTarget) == sel.wallpaperTargets.end())
+        sel.wallpaperTarget.clear();
+    if (sel.wallpaperTargets.empty()) sel.wallpaperMenuOpen = false;
+}
+
 void drawSelector(App& app) {
     Selector& sel = app.sel;
     if (!sel.open() || !sel.configured) return;
@@ -745,6 +791,8 @@ void drawSelector(App& app) {
     }
     if (!grown && sel.animPicture) { cairo_surface_destroy(sel.animPicture); sel.animPicture = nullptr; }
     if (!fromPicture) {
+    refreshWallpaperTargets(app);
+    const auto& wallpaper = selectorWallpaper(app);
     const SelGeom G = selGeom(sel);
     const Color white{1, 1, 1};
 
@@ -853,7 +901,7 @@ void drawSelector(App& app) {
         text(sel.onlineProvider.empty() ? "Search wallpapers by name…" : "Search " + providerLabel(sel.onlineProvider) + "… and press Enter", "Sans 10", G.search.x + 46, G.search.y + 13, app.color("on_surface_variant"), 0.8);
     } else {
         textsel::Field qf(sel.query, sel.qCur, sel.qAnc);
-        const double tx0 = G.search.x + 46, maxW = G.search.w - 160;
+        const double tx0 = G.search.x + 46, maxW = G.search.w - (G.targetButton.w > 0 ? 160 + G.targetButton.w : 160);
         const auto xAt = [&](size_t i) { return std::min(maxW, static_cast<double>(textW(sel.query.substr(0, i), "Sans 10").first)); };
         if (qf.hasSel()) {
             const double x0 = xAt(qf.lo()), x1 = xAt(qf.hi());
@@ -869,7 +917,7 @@ void drawSelector(App& app) {
     {
         const std::string cnt = sel.onlineProvider.empty() || sel.onlineState != 1 ? std::to_string(sel.files.size() - std::count_if(sel.files.begin(), sel.files.end(), isFolderTile)) + (sel.files.size() - std::count_if(sel.files.begin(), sel.files.end(), isFolderTile) == 1 ? " result" : " results") : "Loading…";
         const auto [cw, ch] = textW(cnt, kSelSmallFont);
-        text(cnt, kSelSmallFont, G.search.x + G.search.w - 18 - cw, G.search.y + (G.search.h - ch) / 2.0, app.color("on_surface_variant"));
+        text(cnt, kSelSmallFont, (G.targetButton.w > 0 ? G.targetButton.x : G.search.x + G.search.w) - 18 - cw, G.search.y + (G.search.h - ch) / 2.0, app.color("on_surface_variant"));
     }
 
     {
@@ -884,7 +932,7 @@ void drawSelector(App& app) {
         cairo_paint(cr);
         cairo_surface_t* big = heroFor(app);
         if (!big) {
-            const auto it = sel.thumbs.find(app.wallpaper);
+            const auto it = sel.thumbs.find(wallpaper);
             big = it != sel.thumbs.end() ? it->second : nullptr;
         }
         if (big) cover(big, h.x, h.y, h.w, h.h);
@@ -908,11 +956,11 @@ void drawSelector(App& app) {
         setSource(cr, app.color("primary"));
         cairo_fill(cr);
         text("Now using", "Sans Bold 9", tx + 28, h.y + 32, white, 0.95);
-        const std::string title = app.wallpaper.empty() ? "No wallpaper" : baseName(app.wallpaper, true);
+        const std::string title = wallpaper.empty() ? "No wallpaper" : baseName(wallpaper, true);
         text(title, "Sans Bold 26", tx, h.y + 72, white, 1.0, h.w - 56);
         std::string detail;
         if (sel.heroW > 0) detail = std::to_string(sel.heroW) + " × " + std::to_string(sel.heroH);
-        if (!app.wallpaper.empty()) detail += (detail.empty() ? "" : "  ·  ") + baseName(dirName(app.wallpaper), false);
+        if (!wallpaper.empty()) detail += (detail.empty() ? "" : "  ·  ") + baseName(dirName(wallpaper), false);
         text(detail, "Sans 10", tx, h.y + 112, white, 0.78, h.w - 56);
 
         if (!sel.onlineProvider.empty()) {
@@ -943,7 +991,7 @@ void drawSelector(App& app) {
         cairo_fill(cr);
         drawIcon(cr, "shuffle", G.shuffle.x + 22, G.shuffle.y + 13, 20, app.color("on_primary"), true);
         text("Shuffle", "Sans Bold 11", G.shuffle.x + 54, G.shuffle.y + 13, app.color("on_primary"));
-        const bool isFav = !app.wallpaper.empty() && isFavourite(sel, app.wallpaper);
+        const bool isFav = !wallpaper.empty() && isFavourite(sel, wallpaper);
         for (int b = 1; b <= 2; b++) {
             const Rect& r = b == 1 ? G.fav : G.folder;
             cairo_arc(cr, r.x + r.w / 2, r.y + r.h / 2, r.w / 2, 0, 2 * M_PI);
@@ -1219,7 +1267,7 @@ void drawSelector(App& app) {
                 cairo_set_line_width(cr, 2.5);
                 cairo_stroke(cr);
             }
-            if (sel.files[idx] == app.wallpaper) {
+            if (sel.files[idx] == wallpaper) {
                 roundedRect(cr, t.x + 1.5, t.y + 1.5, t.w - 3, t.h - 3, 17);
                 setSource(cr, app.color("primary"));
                 cairo_set_line_width(cr, 3);
@@ -1286,8 +1334,40 @@ void drawSelector(App& app) {
         }
     }
 
+    if (G.targetButton.w > 0) {
+        const Rect& button = G.targetButton;
+        roundedRect(cr, button.x, button.y, button.w, button.h, 18);
+        setSource(cr, app.color(sel.wallpaperMenuOpen || sel.hoverBtn == 39 ? "secondary_container" : "surface_container_high"));
+        cairo_fill(cr);
+        const Color ink = app.color(sel.wallpaperMenuOpen || sel.hoverBtn == 39 ? "on_secondary_container" : "on_surface");
+        drawIcon(cr, "monitor", button.x + 11, button.y + 9, 18, ink);
+        const std::string target = sel.wallpaperTarget.empty() ? "All monitors" : sel.wallpaperTarget;
+        text(target, "Sans Bold 10", button.x + 37, button.y + 9, ink, 1, button.w - 68);
+        drawIcon(cr, sel.wallpaperMenuOpen ? "alt-arrow-up" : "alt-arrow-down", button.x + button.w - 27, button.y + 9, 18, ink);
+    }
+    if (!G.targets.empty()) {
+        const Rect& menu = G.targetMenu;
+        roundedRect(cr, menu.x, menu.y, menu.w, menu.h, 18);
+        setSource(cr, app.color("surface_container_high"));
+        cairo_fill(cr);
+        for (size_t i = 0; i < G.targets.size(); ++i) {
+            const Rect& row = G.targets[i];
+            const bool selected = i == 0 ? sel.wallpaperTarget.empty() : sel.wallpaperTarget == sel.wallpaperTargets[i - 1];
+            const bool hot = sel.hoverBtn == 41 + static_cast<int>(i);
+            if (selected || hot) {
+                roundedRect(cr, row.x, row.y, row.w, row.h, 14);
+                setSource(cr, app.color("secondary_container"));
+                cairo_fill(cr);
+            }
+            const Color ink = app.color(selected || hot ? "on_secondary_container" : "on_surface");
+            if (selected) drawIcon(cr, "check-circle", row.x + 12, row.y + 8, 18, ink);
+            text(i == 0 ? "All monitors (default)" : sel.wallpaperTargets[i - 1], "Sans 10",
+                 row.x + 40, row.y + 9, ink, 1, row.w - 52);
+        }
+    }
+
     {
-        const char* tip = sel.hoverBtn == 4 ? "Pick a color" : sel.hoverBtn == 2 ? "Open the folder" : sel.hoverBtn == 1 ? (!app.wallpaper.empty() && isFavourite(sel, app.wallpaper) ? "Remove from favorites" : "Add to favorites")
+        const char* tip = sel.hoverBtn == 4 ? "Pick a color" : sel.hoverBtn == 2 ? "Open the folder" : sel.hoverBtn == 1 ? (!wallpaper.empty() && isFavourite(sel, wallpaper) ? "Remove from favorites" : "Add to favorites")
                         : sel.hoverBtn == 11 ? "Download" : sel.hoverBtn == 12 ? "Download and use as wallpaper" : sel.hoverBtn == 13 ? "Move to trash" : nullptr;
         Rect tileBtn{};
         if ((sel.hoverBtn == 11 || sel.hoverBtn == 12 || sel.hoverBtn == 13) && sel.hoverTile >= 0) {
@@ -1371,7 +1451,7 @@ void onSelectorConfigure(void* d, zwlr_layer_surface_v1* layer, uint32_t serial,
 void onSelectorClosed(void* d, zwlr_layer_surface_v1*) { closeSelector(*static_cast<App*>(d)); }
 const zwlr_layer_surface_v1_listener kSelectorListener = {onSelectorConfigure, onSelectorClosed};
 
-void openSelector(App& app) {
+void openSelector(App& app, const std::string& connector = {}) {
     Selector& sel = app.sel;
     if (sel.open()) return;
     closeLauncher(app);
@@ -1400,6 +1480,11 @@ void openSelector(App& app) {
     sel.favs = readPathList(wpListFile("wallpaper-favorites.txt"));
     sel.recents = readPathList(wpListFile("wallpaper-recent.txt"));
     sel.cat = 0;
+    sel.wallpaperMenuOpen = false;
+    sel.wallpaperTarget.clear();
+    refreshWallpaperTargets(app);
+    if (std::find(sel.wallpaperTargets.begin(), sel.wallpaperTargets.end(), connector) != sel.wallpaperTargets.end())
+        sel.wallpaperTarget = connector;
     sel.navScroll = 0;
     sel.navAnim.snap(0);
     sel.query.clear();
@@ -1414,13 +1499,17 @@ void openSelector(App& app) {
     rebuildSelectorList(app);
     sel.kbFocus = false;
     for (size_t i = 0; i < sel.files.size(); i++)
-        if (sel.files[i] == app.wallpaper) {
+        if (sel.files[i] == selectorWallpaper(app)) {
             sel.scrollRow = std::clamp(static_cast<int>(i) / kCols - 1, 0, maxScrollRow(sel));
             sel.focusIdx = static_cast<int>(i);
         }
     sel.surface = wl_compositor_create_surface(app.compositor);
     attachScale(app, sel.scale, sel.surface, [&app] { drawSelector(app); });
-    sel.layer = zwlr_layer_shell_v1_get_layer_surface(app.layerShell, sel.surface, nullptr, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "end4pC-selector");
+    wl_output* selectedOutput = nullptr;
+    if (!sel.wallpaperTarget.empty())
+        for (const auto& output : app.outputs)
+            if (output->connector == connector) { selectedOutput = output->output; break; }
+    sel.layer = zwlr_layer_shell_v1_get_layer_surface(app.layerShell, sel.surface, selectedOutput, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "end4pC-selector");
     zwlr_layer_surface_v1_set_size(sel.layer, kSelW, kSelH);
     zwlr_layer_surface_v1_set_exclusive_zone(sel.layer, -1);
     zwlr_layer_surface_v1_set_keyboard_interactivity(sel.layer, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
@@ -1441,9 +1530,9 @@ void retractSelector(App& app) {
     drawSelector(app);
 }
 
-void toggleSelector(App& app) {
+void toggleSelector(App& app, const std::string& connector) {
     Selector& sel = app.sel;
-    if (!sel.open()) { openSelector(app); return; }
+    if (!sel.open()) { openSelector(app, connector); return; }
     if (popIsOut(sel.anim)) {
         popReverse(sel.anim, std::chrono::steady_clock::now());
         drawSelector(app);
@@ -1465,14 +1554,7 @@ std::chrono::steady_clock::time_point selectorWake(const App& app) {
     return popWake(app.sel.anim.phase, app.sel.anim.settleAt, std::chrono::steady_clock::now());
 }
 
-void applyTheme(App& app, const std::string& wallpaper) {
-    if (wallpaper.empty()) return;
-    // The still picture of the playing video (dark/light switch and the like re-apply app.wallpaper): the palette changes, the video stays.
-    if (wallpaper.find("/end4pC/video-stills/") != std::string::npos) {
-        changeWallpaper(app, wallpaper);
-        runPalette(app, wallpaper);
-        return;
-    }
+void rememberWallpaper(App& app, const std::string& wallpaper) {
     Selector& sel = app.sel;
     std::vector<std::string> rec = sel.open() ? sel.recents : readPathList(wpListFile("wallpaper-recent.txt"));
     rec.erase(std::remove(rec.begin(), rec.end(), wallpaper), rec.end());
@@ -1480,6 +1562,38 @@ void applyTheme(App& app, const std::string& wallpaper) {
     if (rec.size() > 30) rec.resize(30);
     writePathList(wpListFile("wallpaper-recent.txt"), rec);
     if (sel.open()) sel.recents = rec;
+}
+
+void applyWallpaperDestination(App& app, const std::string& wallpaper, const WallpaperDestination& destination) {
+    if (wallpaper.empty()) return;
+    if (destination.connector.empty()) { applyTheme(app, wallpaper); return; }
+    if (!app.cfg.perMonitorWallpapers) return;
+    Selector& sel = app.sel;
+    sel.onlineError.clear();
+    sel.onlineNote.clear();
+    if (isVideoPath(wallpaper)) {
+        sel.onlineError = "Choose All monitors to play a video.";
+    } else if (wallpaper.find_first_of("\r\n") != std::string::npos ||
+               !gdk_pixbuf_get_file_info(wallpaper.c_str(), nullptr, nullptr)) {
+        sel.onlineError = "This wallpaper could not be read.";
+    } else if (!setMonitorWallpaper(app, destination.connector, wallpaper)) {
+        sel.onlineError = "Could not save the monitor wallpaper.";
+    } else {
+        rememberWallpaper(app, wallpaper);
+        if (access((stateDir() + "/video-wallpaper.txt").c_str(), F_OK) == 0)
+            sel.onlineNote = "Saved for this monitor. It appears when the shared video stops.";
+    }
+}
+
+void applyTheme(App& app, const std::string& wallpaper) {
+    if (wallpaper.empty()) return;
+    // The still picture of the playing video (dark/light switch and the like re-apply app.wallpaper): the palette changes, the video stays.
+    if (wallpaper.find("/end4pC/video-stills/") != std::string::npos) {
+        changeWallpaper(app, wallpaper);
+        runPalette(app, wallpaper, true);
+        return;
+    }
+    rememberWallpaper(app, wallpaper);
     // A video: the shell paints and builds the palette from its first frame, mpvpaper plays the video over it. A picture stops any video.
     std::string picture = wallpaper;
     if (isVideoPath(wallpaper)) {
@@ -1487,7 +1601,7 @@ void applyTheme(App& app, const std::string& wallpaper) {
         if (!still.empty()) picture = still;
     }
     changeWallpaper(app, picture);
-    runPalette(app, picture);
+    runPalette(app, picture, true);
     app.videoPaused = false;  // (a new player is running)
     videoWallpaper(isVideoPath(wallpaper) && picture != wallpaper ? "start" : "stop", wallpaper);
 }
@@ -1513,7 +1627,8 @@ void askTrash(App& app, const std::string& path) {
     if (path.empty() || isOnlineTile(path)) return;
     sel.onlineNote.clear();
     sel.onlineError.clear();
-    if (path == app.wallpaper) { sel.onlineError = "That is the wallpaper in use: choose another one first."; return; }
+    if (path == app.wallpaper || std::any_of(app.monitorWallpapers.begin(), app.monitorWallpapers.end(),
+        [&](const auto& assignment) { return assignment.second == path; })) { sel.onlineError = "That is the wallpaper in use: choose another one first."; return; }
     sel.confirmPath = path;
     sel.hoverBtn = -1;
 }
@@ -1580,6 +1695,31 @@ void selectCategory(App& app, int idx) {
     rebuildSelectorList(app);
 }
 
+void chooseSelectorWallpaper(App& app, const std::string& path) {
+    auto& sel = app.sel;
+    WallpaperDestination destination;
+    if (app.cfg.perMonitorWallpapers && !isVideoPath(path)) destination.connector = sel.wallpaperTarget;
+    sel.wallpaperMenuOpen = false;
+    if (const auto* online = onlineItemFor(sel, path)) onlineDownload(app, *online, true, std::move(destination));
+    else if (!isOnlineTile(path)) applyWallpaperDestination(app, path, destination);
+}
+
+void chooseWallpaperTarget(App& app, int option) {
+    Selector& sel = app.sel;
+    if (option < 0 || option > static_cast<int>(sel.wallpaperTargets.size())) return;
+    sel.wallpaperTarget = option == 0 ? "" : sel.wallpaperTargets[option - 1];
+    sel.wallpaperMenuOpen = false;
+}
+
+void openSelectorDestination(App& app, const std::string& connector) {
+    Selector& sel = app.sel;
+    if (!sel.open()) { openSelector(app, connector); return; }
+    if (popIsOut(sel.anim)) popReverse(sel.anim, std::chrono::steady_clock::now());
+    sel.wallpaperTarget = connector;
+    sel.wallpaperMenuOpen = false;
+    drawSelector(app);
+}
+
 void selectorClick(App& app) {
     Selector& sel = app.sel;
     // While it holds the keyboard, Hyprland sends every pointer event to this surface, even outside the panel
@@ -1598,9 +1738,23 @@ void selectorClick(App& app) {
         drawSelector(app);
         return;
     }
+    const SelHit monitorHit = selectorHit(sel, app.pointerX, app.pointerY);
+    if (monitorHit.btn == 39) {
+        sel.wallpaperMenuOpen = !sel.wallpaperMenuOpen;
+        drawSelector(app);
+        return;
+    }
+    if (sel.wallpaperMenuOpen) {
+        if (monitorHit.btn >= 40) {
+            if (monitorHit.btn > 40) chooseWallpaperTarget(app, monitorHit.btn - 41);
+            drawSelector(app);
+            return;
+        }
+        sel.wallpaperMenuOpen = false;
+    }
     {
         const SelGeom sg = selGeom(sel);
-        if (!sel.query.empty() && !sel.keyPanel && sg.search.contains(app.pointerX, app.pointerY) && app.pointerX < sg.search.x + sg.search.w - 120) {
+        if (!sel.query.empty() && !sel.keyPanel && sg.search.contains(app.pointerX, app.pointerY) && app.pointerX < (sg.targetButton.w > 0 ? sg.targetButton.x - 120 : sg.search.x + sg.search.w - 120)) {
             textsel::Field f(sel.query, sel.qCur, sel.qAnc);
             const bool shift = app.xkbState && xkb_state_mod_name_is_active(app.xkbState, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
             const int n = sel.qClicks.press(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(), app.pointerX, app.pointerY);
@@ -1616,12 +1770,12 @@ void selectorClick(App& app) {
     } else if (sel.hoverBtn == 3 && sel.hoverTile >= 0) {
         toggleFavourite(app, sel.files[sel.hoverTile]);
     } else if ((sel.hoverBtn == 11 || sel.hoverBtn == 12) && sel.hoverTile >= 0) {
-        if (const OnlineItem* oi = onlineItemFor(sel, sel.files[sel.hoverTile])) onlineDownload(app, *oi, sel.hoverBtn == 12);
+        if (sel.hoverBtn == 12) chooseSelectorWallpaper(app, sel.files[sel.hoverTile]);
+        else if (const OnlineItem* oi = onlineItemFor(sel, sel.files[sel.hoverTile])) onlineDownload(app, *oi, false);
     } else if (sel.hoverTile >= 0 && isFolderTile(sel.files[sel.hoverTile])) {
         openFolderTile(app, sel.files[sel.hoverTile]);
     } else if (sel.hoverTile >= 0) {
-        if (isOnlineTile(sel.files[sel.hoverTile])) { if (const OnlineItem* oi = onlineItemFor(sel, sel.files[sel.hoverTile])) onlineDownload(app, *oi, true); }
-        else applyTheme(app, sel.files[sel.hoverTile]);
+        chooseSelectorWallpaper(app, sel.files[sel.hoverTile]);
     } else if (sel.hoverMode >= 0) {
         const std::string want = sel.hoverMode == 0 ? "light" : "dark";
         if (app.cfg.colorMode != want) {
@@ -1651,8 +1805,9 @@ void selectorClick(App& app) {
         onlineFetch(app, 1, false);
     } else if (sel.hoverBtn == 0) {
         std::vector<std::string> pool;
-        for (const auto& p : sel.allFiles) if (p != app.wallpaper) pool.push_back(p);
-        if (!pool.empty()) applyTheme(app, pool[std::rand() % pool.size()]);
+        for (const auto& p : sel.allFiles)
+            if (p != selectorWallpaper(app) && (sel.wallpaperTarget.empty() || !isVideoPath(p))) pool.push_back(p);
+        if (!pool.empty()) chooseSelectorWallpaper(app, pool[std::rand() % pool.size()]);
     } else if (sel.hoverBtn == 5) {
         retractSelector(app);
         return;
@@ -1661,9 +1816,9 @@ void selectorClick(App& app) {
         pickAccent();
         return;
     } else if (sel.hoverBtn == 1) {
-        toggleFavourite(app, app.wallpaper);
-    } else if (sel.hoverBtn == 2 && !app.wallpaper.empty()) {
-        runDetached({"xdg-open", dirName(app.wallpaper).c_str()});
+        toggleFavourite(app, selectorWallpaper(app));
+    } else if (sel.hoverBtn == 2 && !selectorWallpaper(app).empty()) {
+        runDetached({"xdg-open", dirName(selectorWallpaper(app)).c_str()});
     }
     drawSelector(app);
 }
@@ -1673,7 +1828,7 @@ void selectorMotion(App& app) {
     if (sel.anim.phase != kPopOpen) return;
     if (sel.qDrag) {
         const SelGeom sg = selGeom(sel);
-        const double left = sg.search.x + 46, right = sg.search.x + sg.search.w - 120;
+        const double left = sg.search.x + 46, right = (sg.targetButton.w > 0 ? sg.targetButton.x : sg.search.x + sg.search.w) - 120;
         textsel::Field f(sel.query, sel.qCur, sel.qAnc);
         size_t at = textsel::indexAtXInFont(sel.query, "Sans 10", std::clamp(app.pointerX, left, right) - left);
         if (app.pointerX < left - 4) at = std::min(at, textsel::prevChar(sel.query, f.caret));
@@ -1701,6 +1856,7 @@ void selectorScroll(App& app, int rows) {
     Selector& sel = app.sel;
     if (sel.anim.phase != kPopOpen) return;
     const SelGeom sg = selGeom(sel);
+    if (sel.wallpaperMenuOpen && selGeom(sel).targetMenu.contains(app.pointerX, app.pointerY)) return;
     if (app.pointerX < kMainX - 8 && app.pointerY >= sg.navTop && app.pointerY <= sg.navBottom) {  // over the sidebar: scrolls its list
         const double next = std::clamp(sel.navScroll + rows * 44.0, 0.0, sg.navMax);
         if (next != sel.navScroll) { sel.navScroll = next; selectorMotion(app); drawSelector(app); }

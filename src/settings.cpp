@@ -244,6 +244,7 @@ int hyprFactor(const std::string& key) { auto it = hyprFactors().find(key.substr
 std::vector<Row> hyprRows() {
     std::vector<Row> r = {
         {DisplayMap, "mon:map", "Arrangement", "Drag a screen to place it. It snaps to the edges of the others; hold Shift to place it freely.", {}},
+        {Choice, "wallpaperPrimaryMonitor", "Primary monitor", "Choose which wallpaper supplies shell colors.", {}},
         {Choice, "mon:select", "Screen", "Which screen the options below are about.", {}},
         {Toggle, "mon:enabled", "Enabled", "Turn this screen on or off. The last screen on cannot be turned off."},
         {Split, "mon:mode", "Resolution and refresh rate", "The modes this screen offers.", {}},
@@ -446,7 +447,7 @@ std::vector<Page> makePages() {
         {Toggle, "quick:picker", "Color picker", "Pick any color on the screen and copy it to the clipboard. A right click picks the accent color instead."},
         {Toggle, "quick:record", "Screen recording", "Choose the area, the sound and the frame rate, then record. Click again to stop."},
         {Toggle, "quick:screenshot", "Screenshot", "Select an area, draw on it, then copy or save it."},
-        {Toggle, "quick:wallpaper", "Wallpaper selector", "Open the wallpaper selector."},
+        {Toggle, "quick:wallpaper", "Wallpaper selector", "Open the selector for this monitor when per-monitor wallpapers are enabled."},
         {Toggle, "quick:mic", "Microphone", "Mute or unmute the microphone. The icon turns red while it is muted."},
         {Toggle, "quick:darkmode", "Light / dark mode", "Switch between the light and the dark colors."},
         {Toggle, "quick:perfprofile", "Power profile", "Go through power saver, balanced and performance (needs power-profiles-daemon)."},
@@ -614,6 +615,7 @@ std::vector<Page> makePages() {
         {Toggle, "lockVideo", "Play the video on the lock screen", "The lock screen shows the video wallpaper playing, not only its first picture. It uses some processor while the screen is locked."},
         {Choice, "selectorFolders", "Show folders", "Where the wallpaper selector shows the folders inside the wallpaper folder: in its sidebar, or as tiles of the grid that open when clicked.",
          {{"sidebar", "In the sidebar"}, {"first", "Tiles, first"}, {"last", "Tiles, last"}}},
+        {Toggle, "perMonitorWallpapers", "Per-monitor wallpapers", "Choose a different desktop image for each monitor. Turning this off keeps your assignments for later."},
         {Toggle, "wallpaperAuto", "Change automatically", "The wallpaper changes by itself to a random one of the folder, with the transition above."},
         {Toggle, "wallpaperAutoFavs", "Only favorites", "Pick only from your favorite wallpapers. With none (or none left in the folder) it picks from all of them."},
         {Slider, "wallpaperAutoMin", "Change every", "How long a wallpaper stays before the next one.", {}, 1, 180, 1, "min"},
@@ -921,6 +923,8 @@ void loadConfig() {
     g.val.insert({"dockHug", "0"});
     g.val.insert({"dockPosition", "bottom"});
     g.val.insert({"dockScreen", ""});
+    g.val.insert({"perMonitorWallpapers", "0"});
+    g.val.insert({"wallpaperPrimaryMonitor", ""});
     g.val.insert({"wallpaperAuto", "0"});
     g.val.insert({"wallpaperAutoMin", "30"});
     g.val.insert({"wallpaperAutoFavs", "0"});
@@ -1234,6 +1238,10 @@ void loadScreens() {
                 if (mask & (1u << i)) { value += (value.empty() ? "" : ",") + g_screens[i]; label += (label.empty() ? "" : " + ") + g_screens[i]; }
             r->opts.push_back({value, label});
         }
+    }
+    if (Row* r = hyprRow("wallpaperPrimaryMonitor")) {
+        r->opts = {{"", "Shared wallpaper"}, {"focused", "Focused monitor"}};
+        for (const auto& name : g_screens) r->opts.push_back({name, name});
     }
     if (Row* r = hyprRow("lockScreens")) {
         r->opts = {{"", "All screens"}};
@@ -2854,8 +2862,9 @@ bool rowAvailable(const Row& r) {
     if (r.key == "dockBorderColor") return g.val["dock"] == "1" && g.val["dockBorder"] != "0";
     if (r.key == "dockMagnification") return g.val["dock"] == "1" && g.val["dockMagnify"] == "1";
     if (r.key == "dockScreen") return g.val["dock"] == "1" && g_screens.size() > 1;
+    if (r.key == "wallpaperPrimaryMonitor") return g_screens.size() > 1 && g.val["perMonitorWallpapers"] == "1";
     if (r.key == "hotCornerScreen") return g_screens.size() > 1 && g.val["hotCorners"] == "1";
-    if (r.key == "barScreens" || r.key == "widgetScreen" || r.key == "lockScreens") return g_screens.size() > 1;
+    if (r.key == "barScreens" || r.key == "widgetScreen" || r.key == "lockScreens" || r.key == "perMonitorWallpapers") return g_screens.size() > 1;
     if (r.key == "themePrimary" || r.key == "themeSecondary" || r.key == "themeTertiary") return !g.val["theme"].empty();
     if (r.key == "uiBackground") return (g.val["colorMode"] == "light") == (r.opts.size() == 2 && r.opts[1].first == "white");  // (OLED in the dark mode, White in the light one)
     if (r.key == "colorScheme" || r.key == "accent") return g.val["theme"].empty();

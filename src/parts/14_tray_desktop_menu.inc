@@ -972,15 +972,17 @@ void openDesktopMenu(App& app, Bar* bar) {
     closeDesktopMenu(app);
     DesktopMenu& D = app.dmenu;
     D = DesktopMenu{};
+    D.connector = bar->connector;
     g_dmSprings.clear();
-    D.files.push_back(app.wallpaper);
+    const auto& current = wallpaperForOutput(app, D.connector);
+    D.files.push_back(current);
     std::vector<std::string> all = listWallpapers(expandHome(app.cfg.wallpaperDir));
     all.erase(std::remove_if(all.begin(), all.end(), isVideoPath), all.end());  // (the previews are pictures)
-    all.erase(std::remove(all.begin(), all.end(), app.wallpaper), all.end());
+    all.erase(std::remove(all.begin(), all.end(), current), all.end());
     std::mt19937 rng(std::random_device{}());
     std::shuffle(all.begin(), all.end(), rng);
     for (size_t i = 0; i < all.size() && D.files.size() < kDmCount; i++) D.files.push_back(all[i]);
-    if (app.wallpaper.empty() && D.files.size() > 1) D.files.erase(D.files.begin());
+    if (current.empty() && D.files.size() > 1) D.files.erase(D.files.begin());
     D.widths.assign(D.files.size() + 1, 0);
     for (size_t i = 0; i < D.widths.size(); i++) D.widths[i] = dmTargetWidth(kDmCardW - 16 - 2 * kDmCarPad, static_cast<int>(i), 0);
     D.last = std::chrono::steady_clock::now();
@@ -1001,7 +1003,7 @@ void openDesktopMenu(App& app, Bar* bar) {
     D.oy = std::clamp(app.pointerY - cy + kDmRoom, D.card.y, D.card.y + kDmCardH);
     D.surface = wl_compositor_create_surface(app.compositor);
     attachScale(app, D.scale, D.surface, [&app] { drawDesktopMenu(app); });
-    D.layer = zwlr_layer_shell_v1_get_layer_surface(app.layerShell, D.surface, nullptr, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "end4pC-desktop-menu");
+    D.layer = zwlr_layer_shell_v1_get_layer_surface(app.layerShell, D.surface, bar->output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "end4pC-desktop-menu");
     constexpr uint32_t kT = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, kL = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
     zwlr_layer_surface_v1_set_anchor(D.layer, kT | kL);
     zwlr_layer_surface_v1_set_margin(D.layer, static_cast<int>(cy - kDmRoom), 0, 0, static_cast<int>(cx - ox));
@@ -1077,11 +1079,19 @@ void dmenuClick(App& app) {
         drawDesktopMenu(app);
         return;
     }
-    if (D.hovered == static_cast<int>(D.files.size()) && !D.files.empty()) { retractDesktopMenu(app); toggleSelector(app); return; }
-    if (D.hovered >= 0 && D.hovered < static_cast<int>(D.files.size())) {
-        const std::string path = D.files[D.hovered];
+    if (D.hovered == static_cast<int>(D.files.size()) && !D.files.empty()) {
+        const std::string output = D.connector;
         retractDesktopMenu(app);
-        if (path != app.wallpaper) applyTheme(app, path);
+        openSelector(app, output);
+        return;
+    }
+    if (D.hovered >= 0 && D.hovered < static_cast<int>(D.files.size())) {
+        const std::string path = D.files[D.hovered], output = D.connector;
+        retractDesktopMenu(app);
+        if (path.empty()) return;
+        if (wallpaperTargetAvailable(app, output)) {
+            if (path != wallpaperForOutput(app, output)) applyWallpaperDestination(app, path, {output});
+        } else if (path != app.wallpaper) applyTheme(app, path);
         return;
     }
     if (D.hoverRow == 2) { retractDesktopMenu(app); toggleSettings(); return; }

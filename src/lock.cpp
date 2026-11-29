@@ -44,6 +44,7 @@
 
 #include "ext-session-lock-v1-client-protocol.h"
 #include "hidpi.h"
+#include "monitor_wallpapers.h"
 
 namespace {
 struct Color { double r = 0, g = 0, b = 0; };
@@ -697,6 +698,8 @@ struct App {
     ext_session_lock_v1* lock = nullptr;
     std::vector<std::unique_ptr<Output>> outputs;
     std::vector<std::string> lockScreens;
+    std::string sharedWallpaper;
+    monitor_wallpapers::Paths monitorWallpapers;
     bool clock24 = true;
     std::array<std::string, 2> clockPeriods{"AM", "PM"};
     xkb_context* xkbCtx = nullptr;
@@ -717,7 +720,7 @@ struct App {
     std::string shapeName = "Cookie7Sided", baseRole;  // baseRole: the color outside the shape when the wallpaper is centered
 } g;
 
-std::map<std::string, cairo_surface_t*> g_bgCache;
+std::map<std::pair<std::string, std::string>, cairo_surface_t*> g_bgCache;
 
 // The video wallpaper behind the lock screen (Settings -> Desktop: "Play the video on the lock screen"). A layer surface such as mpvpaper's is hidden
 // while the session is locked, so the video is decoded here: one ffmpeg per screen size writes raw frames of exactly that size into a pipe, and the
@@ -788,25 +791,27 @@ bool readFeeds() {
 }
 
 // The still picture of the wallpaper at the size of a screen.
-cairo_surface_t* stillBackground(int w, int h) {
-    const std::string key = std::to_string(w) + "x" + std::to_string(h);
+cairo_surface_t* stillBackground(int w, int h, const std::string& connector = {}) {
+    const auto& path = monitor_wallpapers::resolve(g.monitorWallpapers, connector, g.sharedWallpaper);
+    const std::string size = std::to_string(w) + "x" + std::to_string(h);
+    const auto key = std::pair{path, size};
     if (auto it = g_bgCache.find(key); it != g_bgCache.end()) return it->second;
-    std::string path = readFile(stateDir() + "/wallpaper.txt");
-    while (!path.empty() && (path.back() == '\n' || path.back() == ' ')) path.pop_back();
+    std::string cacheKey = size;
+    if (path != g.sharedWallpaper) cacheKey += "-" + std::to_string(std::hash<std::string>{}(connector));
     bool decoded = true;
-    cairo_surface_t* small = path.empty() ? nullptr : cachedCover(path, w, h, cacheDir() + "/" + kBgPrefix + key + kPixSuffix, &decoded);
+    cairo_surface_t* small = path.empty() ? nullptr : cachedCover(path, w, h, cacheDir() + "/" + kBgPrefix + cacheKey + kPixSuffix, &decoded);
     g_bgCache[key] = small;
     mark(!small ? "wallpaper: none" : decoded ? "wallpaper ready (decoded from the picture)" : "wallpaper ready (read from the cache)");
     return small;
 }
 
-cairo_surface_t* background(int w, int h) {
+cairo_surface_t* background(int w, int h, const std::string& connector) {
     if (!g_videoPath.empty()) {
         VideoFeed& f = g_feeds[std::to_string(w) + "x" + std::to_string(h)];
         if (f.pid < 0) startFeed(f, w, h);
         if (f.frame) return f.frame;
     }
-    return stillBackground(w, h);
+    return stillBackground(w, h, connector);
 }
 
 // `end4pC-lock --warm`: after the wallpaper changed, decodes it once for every screen size a lock has used, so the next lock finds it ready.
@@ -827,10 +832,10 @@ void onBufferRelease(void*, wl_buffer* b) { wl_buffer_destroy(b); }
 const wl_buffer_listener kBufferListener = {onBufferRelease};
 
 // The wallpaper alone, as the desktop shows it.
-void paintWallpaper(cairo_t* cr, int W, int H) {
+void paintWallpaper(cairo_t* cr, int W, int H, const std::string& connector) {
     cairo_set_source_rgb(cr, 0.06, 0.06, 0.07);
     cairo_paint(cr);
-    if (cairo_surface_t* bg = background(W, H)) {
+    if (cairo_surface_t* bg = background(W, H, connector)) {
         cairo_save(cr);
         cairo_scale(cr, double(W) / cairo_image_surface_get_width(bg), double(H) / cairo_image_surface_get_height(bg));
         cairo_set_source_surface(cr, bg, 0, 0);
@@ -1151,15 +1156,15 @@ void paintPlayer(cairo_t* cr, int W, int H) {
     g_playerHits[key] = hits;
 }
 
-void paintDimmedWallpaper(cairo_t* cr, int W, int H) {
-    paintWallpaper(cr, W, H);
+void paintDimmedWallpaper(cairo_t* cr, int W, int H, const std::string& connector) {
+    paintWallpaper(cr, W, H, connector);
     cairo_set_source_rgba(cr, 0, 0, 0, 0.38);
     cairo_paint(cr);
 }
 
 // The full lock screen adds the clock, weather, avatar, player and password box.
-void paintFrame(cairo_t* cr, int W, int H) {
-    paintDimmedWallpaper(cr, W, H);
+void paintFrame(cairo_t* cr, int W, int H, const std::string& connector = {}) {
+    paintDimmedWallpaper(cr, W, H, connector);
     paintPlayer(cr, W, H);
 
     const Color white{0.97, 0.97, 0.97};
@@ -1326,12 +1331,12 @@ double animOpen() {
 constexpr double kSeamAlpha = 0;
 
 // The frame (already painted in cache) as it shows when the animation is open of 0..1.
-void compose(cairo_t* cr, int W, int H, cairo_surface_t* cache, double open) {
+void compose(cairo_t* cr, int W, int H, cairo_surface_t* cache, double open, const std::string& connector = {}) {
     const Color base = g.baseRole.empty() ? Color{0, 0, 0} : color(g.baseRole);
     src(cr, base);
     cairo_paint(cr);
     if (g.animMode == LockAnim::SplitH || g.animMode == LockAnim::SplitV) {
-        paintWallpaper(cr, W, H);  // (what is not covered yet is the wallpaper, as the desktop shows it, and not black: the halves come over it with their veil)
+        paintWallpaper(cr, W, H, connector);  // (what is not covered yet is the wallpaper, as the desktop shows it, and not black: the halves come over it with their veil)
         const bool horizontal = g.animMode == LockAnim::SplitH;  // (the halves are the top and the bottom one)
         const double len = horizontal ? H : W, off = (1 - open) * len / 2.0;
         auto half = [&](int k) {  // 0: top or left, 1: bottom or right
@@ -1355,7 +1360,7 @@ void compose(cairo_t* cr, int W, int H, cairo_surface_t* cache, double open) {
         return;
     }
     if (g.animMode == LockAnim::Zoom) {  // the lock screen settles from a bigger picture, fading in over the desktop (and the other way when it goes out)
-        paintWallpaper(cr, W, H);
+        paintWallpaper(cr, W, H, connector);
         constexpr double kZoomFrom = 0.12;
         const double scale = 1 + kZoomFrom * (1 - open), alpha = std::clamp(open * 1.6, 0.0, 1.0);
         cairo_save(cr);
@@ -1402,14 +1407,14 @@ void draw(Output& o) {
     cairo_t* cr = mkcr(hf.surface);
 
     if (!o.fullLockScreen) {
-        paintDimmedWallpaper(cr, W, H);
+        paintDimmedWallpaper(cr, W, H, o.connector);
     } else if (animating) {
         if (!o.cache || o.cacheW != W || o.cacheH != H || o.cacheDirty || cairo_image_surface_get_width(o.cache) != hf.pw) {
             if (o.cache) cairo_surface_destroy(o.cache);
             o.cache = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, hf.pw, hf.ph);  // (at the buffer's pixels, painting in logical units)
             cairo_surface_set_device_scale(o.cache, sc, sc);
             cairo_t* cc = mkcr(o.cache);
-            paintFrame(cc, W, H);
+            paintFrame(cc, W, H, o.connector);
             cairo_destroy(cc);
             o.cacheW = W;
             o.cacheH = H;
@@ -1418,13 +1423,13 @@ void draw(Output& o) {
         // The animation of coming in begins with the first frame that is shown, and not when the screen was ready: what it took to paint that frame
         // (the wallpaper, the type) is not taken from it.
         if (g.animPhase == App::AnimEntering && !g.entryShown) { g.entryShown = true; g.animStart = std::chrono::steady_clock::now(); }
-        compose(cr, W, H, o.cache, animOpen());
+        compose(cr, W, H, o.cache, animOpen(), o.connector);
         o.framePending = true;
         o.frameAt = std::chrono::steady_clock::now();
         o.frameCb = wl_surface_frame(o.surface);
         wl_callback_add_listener(o.frameCb, &kFrameListener, &o);
     } else {
-        paintFrame(cr, W, H);
+        paintFrame(cr, W, H, o.connector);
     }
 
     cairo_destroy(cr);
@@ -1695,8 +1700,15 @@ const wl_output_listener kLockOutputListener = {
     [](void*, wl_output*) {},
     [](void*, wl_output*, int32_t) {},
     [](void* data, wl_output*, const char* name) {
-        static_cast<Output*>(data)->connector = name ? name : "";
+        auto& output = *static_cast<Output*>(data);
+        const std::string connector = name ? name : "";
+        if (output.connector == connector) return;
+        output.connector = connector;
+        output.cacheDirty = true;
+        output.wallpaperDrawn = false;
+        const bool full = output.fullLockScreen;
         updateLockOutputs();
+        if (output.configured && full == output.fullLockScreen) draw(output);
     },
     [](void*, wl_output*, const char*) {},
 };
@@ -1907,6 +1919,12 @@ int main(int argc, char** argv) {
         i18n::load(lang, assetsDir(), cd + "/i18n");
     }
     readClockConfig(config);
+    g.sharedWallpaper = readFile(stateDir() + "/wallpaper.txt");
+    while (!g.sharedWallpaper.empty() && (g.sharedWallpaper.back() == '\n' || g.sharedWallpaper.back() == '\r'))
+        g.sharedWallpaper.pop_back();
+    std::string perMonitor;
+    if (jsonValue(config, "perMonitorWallpapers", perMonitor) && perMonitor == "1")
+        g.monitorWallpapers = monitor_wallpapers::load(stateDir() + "/wallpapers-by-monitor.txt");
     mark("config, colors, font, language");
     loadProfile();
     mark("profile and avatar");

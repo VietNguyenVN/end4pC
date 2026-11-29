@@ -4,7 +4,10 @@
 void onOutputName(void* d, wl_output*, const char* name) {
     auto* info = static_cast<OutInfo*>(d);
     info->connector = name ? name : "";
-    if (info->app->ready) createBar(*info->app, info->output, info->name);
+    if (info->app->ready) {
+        createBar(*info->app, info->output, info->name);
+        syncWallpaperPalette(*info->app);
+    }
 }
 const wl_output_listener kOutputListener = {
     [](void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t) {},
@@ -141,7 +144,10 @@ void onGlobalRemove(void* d, wl_registry*, uint32_t name) {
             break;
         }
     }
-    if (std::erase_if(app->outputs, [&](const auto& o) { return o->name == name; })) applyCorners(*app);
+    if (std::erase_if(app->outputs, [&](const auto& o) { return o->name == name; })) {
+        applyCorners(*app);
+        syncWallpaperPalette(*app);
+    }
 }
 
 const wl_registry_listener kRegistryListener = {onGlobal, onGlobalRemove};
@@ -250,7 +256,12 @@ void handleClient(App& app, int listenFd) {
     }
     else if (cmd == "videosync") { videoPauseSync(app, true); reply = "ok"; }
     else if (cmd == "tzsync") { timeZoneSync(app); reply = "ok"; }
-    else if (cmd.rfind("wallpaper ", 0) == 0) { changeWallpaper(app, cmd.substr(10)); reply = "ok"; }
+    else if (cmd.rfind("wallpaper ", 0) == 0) {
+        changeWallpaper(app, cmd.substr(10));
+        app.paletteWallpaper = app.wallpaper;
+        syncWallpaperPalette(app);
+        reply = "ok";
+    }
     else if (cmd.rfind("workspace ", 0) == 0) { focusWorkspace(std::atoi(cmd.c_str() + 10)); reply = "ok"; }
     else if (cmd == "workspace") reply = std::to_string(app.workspace);
     else if (cmd == "music") reply = app.musicStatus + " / " + app.musicArtist + " / " + app.musicTitle + " / art=" + (app.musicArt ? "yes" : "no");
@@ -271,10 +282,20 @@ void handleClient(App& app, int listenFd) {
     }
     else if (cmd == "selector" || cmd.rfind("selector ", 0) == 0) {
         const std::string a = cmd.size() > 9 ? cmd.substr(9) : "toggle";
-        if (a == "open") openSelector(app);
+        if (a == "--all") openSelectorDestination(app, "");
+        else if (a.starts_with("--monitor ")) {
+            const std::string connector = a.substr(10);
+            const bool connected = std::any_of(app.outputs.begin(), app.outputs.end(), [&](const auto& output) {
+                return output->connector == connector;
+            });
+            if (!app.cfg.perMonitorWallpapers) reply = "Enable Per-monitor wallpapers in Settings first";
+            else if (!connected || !wallpaperTargetAvailable(app, connector)) reply = "Monitor unavailable: " + connector;
+            else openSelectorDestination(app, connector);
+        } else if (a == "open") openSelector(app);
         else if (a == "close") retractSelector(app);
-        else toggleSelector(app);
-        reply = app.sel.open() && !popIsOut(app.sel.anim) ? "open" : "closed";
+        else if (a == "toggle") toggleSelector(app);
+        else reply = "usage: selector [toggle|open|close|--all|--monitor CONNECTOR]";
+        if (reply.empty()) reply = app.sel.open() && !popIsOut(app.sel.anim) ? "open" : "closed";
     }
     else if (cmd == "identify" || cmd.rfind("identify ", 0) == 0) {
         openIdentify(app, cmd.size() > 9 ? cmd.substr(9) : "");
@@ -582,7 +603,7 @@ void handleClient(App& app, int listenFd) {
                                                                                        : setConfig(app, key, val);
         if (err.empty()) applyConfig(app);
         if (err.empty() && key.compare(0, 6, "border") == 0) applyBorders(app);
-        if (err.empty() && (key == "colorMode" || key == "colorScheme" || key == "accent" || key == "theme" || key.compare(0, 5, "theme") == 0) && !app.wallpaper.empty())
+        if (err.empty() && (key == "colorMode" || key == "colorScheme" || key == "accent" || key == "theme" || key.compare(0, 5, "theme") == 0))
             runPalette(app, app.wallpaper);
         reply = err.empty() ? "ok" : err;
     }

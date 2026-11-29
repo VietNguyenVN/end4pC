@@ -63,9 +63,9 @@ void closeAllPopups(App& app) {
 // What a hot corner opens (a click on it, or the pointer entering it when that is turned on).
 void hotCornerAct(App& app, int corner, const std::string& output) {
     const auto act = app.cfg.cornerAction(corner, app.outputs.size() > 1 ? output : "");
-    if (act == "controlcenter") toggleControlCenter(app, false, corner == 0 || corner == 2 ? 1 : 2);  // (on the side of the corner)
+    if (act == "controlcenter") toggleControlCenter(app, false, corner == 0 || corner == 2 ? 1 : 2, output);  // (on the side of the corner)
     else if (act == "media") toggleMediaPanel(app);
-    else if (act == "wallpapers") toggleSelector(app);
+    else if (act == "wallpapers") toggleSelector(app, output);
     else if (act == "launcher") toggleLauncher(app);
     else if (act == "overview") openOverview(app, output);
     else if (act == "notifications") toggleNotifPanel(app);
@@ -608,7 +608,7 @@ void onPointerButton(void* d, wl_pointer*, uint32_t, uint32_t, uint32_t button, 
     } else if (hit >= kHitTray && hit < kHitTray + 100) {
         trayClick(*app, hit - kHitTray, false);
     } else if (hit >= kHitQuick) {
-        quickAction(*app, hit - kHitQuick);
+        quickAction(*app, hit - kHitQuick, app->hoverBar->connector);
         drawAll(*app);
     } else if (hit >= kHitWs) {
         if (app->hoverBar) focusWorkspace(wsIdOf(*app->hoverBar, hit - kHitWs));
@@ -770,6 +770,12 @@ void onKbKey(void* d, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t s
         return;
     }
     if (app->cc.open() && app->cc.page != CcPageNone && ccRadioKey(*app, key)) return;
+    if (key == kKeyEsc && app->sel.open() && app->sel.wallpaperMenuOpen) {
+        app->sel.wallpaperMenuOpen = false;
+        selectorMotion(*app);
+        drawSelector(*app);
+        return;
+    }
     if (key == kKeyEsc && app->sel.open() && !app->sel.confirmPath.empty()) { app->sel.confirmPath.clear(); selectorMotion(*app); drawSelector(*app); return; }
     if (app->ic.open() && g_icPowerMode) { islandPowerKey(*app, key); return; }
     if (app->ov.surface && !app->launcher.open()) { ovKey(*app, key); return; }  // (an open launcher gets the keys)
