@@ -146,7 +146,8 @@ void saveViewPrefs() {
     {
         std::ofstream f(tmp, std::ios::trunc);
         f << "view=" << modes[static_cast<int>(p.mode)] << "\nsort=" << sorts[static_cast<int>(p.sort)] << "\ndescending=" << (p.descending ? 1 : 0)
-          << "\nfoldersFirst=" << (p.foldersFirst ? 1 : 0) << "\nhiddenLast=" << (p.hiddenLast ? 1 : 0) << "\ndiskPercent=" << (g.spaceAsPercent ? 1 : 0) << "\n";
+          << "\nfoldersFirst=" << (p.foldersFirst ? 1 : 0) << "\nhiddenLast=" << (p.hiddenLast ? 1 : 0) << "\ndiskPercent=" << (g.spaceAsPercent ? 1 : 0)
+          << "\nicons=" << (g.iconStyle == IconStyle::Classic ? "classic" : g.iconStyle == IconStyle::Manila ? "manila" : g.iconStyle == IconStyle::Tonal ? "tonal" : g.iconStyle == IconStyle::Stack ? "stack" : g.iconStyle == IconStyle::Squircle ? "squircle" : "expressive") << "\n";
         if (!f) return;
     }
     fs::rename(tmp, viewPrefsFile(), ec);
@@ -166,6 +167,7 @@ void loadViewPrefs() {
             else if (k == "hiddenLast") p.hiddenLast = v == "1";
         }
         if (k == "diskPercent") g.spaceAsPercent = v != "0";
+        else if (k == "icons") g.iconStyle = v == "classic" ? IconStyle::Classic : v == "manila" ? IconStyle::Manila : v == "tonal" ? IconStyle::Tonal : v == "stack" ? IconStyle::Stack : v == "squircle" ? IconStyle::Squircle : IconStyle::Expressive;
     }
 }
 
@@ -566,14 +568,18 @@ void launchApplication(GAppInfo* app, const std::string& path) {
     g_object_unref(file);
 }
 
-void openViewMenu(bool sortMenu) {
+void openViewMenu(bool sortMenu, bool styleMenu = false) {
     g.menu.clear();
     auto choice = [](const char* label, const char* icon, Act action, int arg, bool checked) {
         auto row = item(i18n::tr(label), icon, action, arg);
         row.checked = checked;
         g.menu.push_back(std::move(row));
     };
-    if (sortMenu) {
+    if (styleMenu) {
+        const char* labels[] = {"Classic tiles", "Manila folders", "Flat and tonal", "Paper stack", "Squircle sheets", "Expressive"};
+        const char* icons[] = {"widget", "folder", "box-minimalistic", "documents", "document-text", "stars"};
+        for (int i = 0; i < static_cast<int>(std::size(labels)); ++i) choice(labels[i], icons[i], Act::SetIconStyle, i, i == static_cast<int>(g.iconStyle));
+    } else if (sortMenu) {
         const char* labels[] = {"Name", "Size", "Modified", "Type", "Extension", "Last Accessed"};
         for (int i = 0; i < static_cast<int>(std::size(labels)); ++i)
             choice(labels[i], "", Act::SetSort, i, i == static_cast<int>(pane().sort));
@@ -745,6 +751,7 @@ void runAct(const MenuItem& m) {
             break;
         }
         case Act::SetView: setView(static_cast<ViewMode>(m.arg)); break;
+        case Act::SetIconStyle: g.iconStyle = static_cast<IconStyle>(std::clamp(m.arg, 0, 5)); saveViewPrefs(); g.dirty = true; break;
         case Act::SetSort: if (pane().sort != static_cast<Sort>(m.arg)) setSort(static_cast<Sort>(m.arg)); break;
         case Act::SortOrder: pane().descending = m.arg != 0; resort(); break;
         case Act::ToggleFavorite: {
@@ -938,6 +945,11 @@ int pageStep() {
     return std::max(1, static_cast<int>(pane().content.h / std::max(1.0, pane().cellH))) * pane().columns;
 }
 
+void previewKey(xkb_keysym_t sym);
+bool spacePreview();
+void closePreview();
+void previewStep(int dir);
+void applyPreviewResults();
 bool handleKey(uint32_t key) {
     if (!g.xkbState) return false;
     const xkb_keysym_t sym = xkb_state_key_get_one_sym(g.xkbState, key + 8);
@@ -949,6 +961,7 @@ bool handleKey(uint32_t key) {
         return false;
     }
     if (g.menuOpen) { if (sym == XKB_KEY_Escape) closeMenu(); return false; }
+    if (g.previewOpen) { previewKey(sym); return sym == XKB_KEY_Up || sym == XKB_KEY_Down; }
     if (ctrl && (sym == XKB_KEY_q || sym == XKB_KEY_w)) { g.running = false; return false; }
     if (sym == XKB_KEY_F3) {
         if (ctrl && g.split) focusPane(1 - g.activePane);
@@ -1002,7 +1015,7 @@ bool handleKey(uint32_t key) {
         case XKB_KEY_Return: case XKB_KEY_KP_Enter: if (pane().cursor >= 0 && pane().cursor < static_cast<int>(pane().view.size())) openEntry(pane().cursor); return false;
         case XKB_KEY_BackSpace: goUp(); return false;
         case XKB_KEY_Delete: if (shift) askDeleteForever(); else trashSelection(); return false;
-        case XKB_KEY_space: if (pane().cursor >= 0 && pane().cursor < static_cast<int>(pane().view.size())) selectOnly(pane().cursor); return false;
+        case XKB_KEY_space: if (spacePreview()) return false; if (pane().cursor >= 0 && pane().cursor < static_cast<int>(pane().view.size())) selectOnly(pane().cursor); return false;
         case XKB_KEY_F2: startRename(); return false;
         case XKB_KEY_F5: reload(true); return false;
         case XKB_KEY_Escape: if (!pane().selected.empty()) { pane().selected.clear(); pane().selectionDirty = true; g.dirty = true; } else if (!pane().search.s.empty()) { pane().search = {}; pane().viewDirty = true; } return false;
@@ -1142,6 +1155,14 @@ void onClick(uint32_t button) {
         else if (g.hoverId == DialogField) { g.focus = 2; g.dialogField.cur = g.dialogField.s.size(); g.dirty = true; }
         return;
     }
+    if (g.previewOpen) {
+        if (right) return;
+        if (g.hoverId == PreviewClose || (g.hoverId == Scrim && g.hoverArg == 0)) closePreview();
+        else if (g.hoverId == PreviewOpen) { const std::string path = g.previewPath; closePreview(); launchDetached("xdg-open", path.c_str()); }
+        else if (g.hoverId == PreviewPrev) previewStep(-1);
+        else if (g.hoverId == PreviewNext) previewStep(1);
+        return;
+    }
     if (g.menuOpen) {
         if (g.hoverId == MenuRow && !right) { activateMenuRow(g.hoverArg); return; }
         if (g.hoverId == MenuRow) return;
@@ -1168,6 +1189,7 @@ void onClick(uint32_t button) {
         case BtnUp: goUp(); break;
         case BtnClose: g.running = false; break;
         case BtnView: openViewMenu(false); break;
+        case BtnStyle: openViewMenu(false, true); break;
         case BtnSplit: toggleSplit(); break;
         case BtnHidden: toggleHidden(); break;
         case BtnCopyPath: copyText({pane().cwd}); break;
@@ -1247,6 +1269,7 @@ void onClick(uint32_t button) {
     }
 }
 void onWheel(double v, bool horizontalAxis = false) {
+    if (g.previewOpen) { g.previewScroll += v * 3; g.dirty = true; return; }
     if (g.menuOpen) {
         if (!horizontalAxis && g.menuSub >= 0 && g.subRect.contains(g.px, g.py)) {
             const auto& children = g.menu[static_cast<size_t>(g.menuSub)].children;
@@ -1266,6 +1289,7 @@ void onWheel(double v, bool horizontalAxis = false) {
 }
 
 #include "dnd.h"
+#include "preview.h"
 
 // ---- Wayland ---------------------------------------------------------------------------------------------------------------------------
 void onFrameDone(void*, wl_callback* cb, uint32_t) { wl_callback_destroy(cb); g.frameCallback = nullptr; }
@@ -1456,6 +1480,7 @@ void updateStatus(Clock::time_point now) {
 
 // Once per turn of the loop: what the threads finished, what changed on disk, the colours, the repeat of a key.
 void tick() {
+    applyPreviewResults();
     if (g.dndReadFd >= 0 && Clock::now() - g.dndReadAt > std::chrono::seconds(5)) dndReadDone();  // (the other program did not finish sending: what came is used)
     const auto now = Clock::now();
     for (int index = 0; index < 2; ++index) {

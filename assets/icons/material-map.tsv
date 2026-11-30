@@ -117,6 +117,7 @@ eraser	ink_eraser	e6d0
 eraser-square	ink_eraser	e6d0
 error	error	e000
 export	ios_share	e6b8
+extension	extension	e87b
 eye	visibility	e417
 eye-closed	visibility_off	e8f5
 eye-scan	document_scanner	e5fa
@@ -294,6 +295,7 @@ slider-minimalistic-horizontal	toolbar	e9f7
 smartphone	smartphone	e0d4
 smartphone-2	smartphone	e0d4
 smile-circle	mood	e24e
+sort	sort	e164
 sort-from-bottom-to-top	north	f1e0
 sort-from-top-to-bottom	south	f1e3
 soundwave	graphic_eq	e1b8
@@ -302,6 +304,7 @@ speed	speed	e9e4
 square-arrow-right-up	open_in_new	e895
 ssd-square	hard_drive	f80e
 star	star	e838
+stars	auto_awesome	e65f
 stop	stop	e047
 stop-circle	stop_circle	ef71
 stop_circle	stop_circle	ef71

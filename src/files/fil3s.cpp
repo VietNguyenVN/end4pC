@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -65,12 +66,13 @@ struct Field {
 constexpr int kDefaultW = 1180, kDefaultH = 720, kMinW = 760, kMinH = 480;
 constexpr double kPad = 16, kHeaderH = 56, kSideW = 248, kRadius = 28;
 
-enum Id { None, BtnBack, BtnForward, BtnUp, BtnClose, BtnView, BtnSort, BtnSplit, BtnHidden, BtnNew, AddressBar, AddressField, BtnGo, BtnCopyPath, Crumb, SideEmpty, ScrollThumb, ScrollTrack, PlaceRow, Item, SearchField, SearchClear, MenuRow, DialogOk, DialogCancel, DialogField, Scrim, StatusCancel, DiskSpace, EmptyNewFile, EmptyNewFolder, Empty };
+enum Id { None, PreviewClose, PreviewOpen, PreviewPrev, PreviewNext, BtnStyle, BtnBack, BtnForward, BtnUp, BtnClose, BtnView, BtnSort, BtnSplit, BtnHidden, BtnNew, AddressBar, AddressField, BtnGo, BtnCopyPath, Crumb, SideEmpty, ScrollThumb, ScrollTrack, PlaceRow, Item, SearchField, SearchClear, MenuRow, DialogOk, DialogCancel, DialogField, Scrim, StatusCancel, DiskSpace, EmptyNewFile, EmptyNewFolder, Empty };
 struct Hit { Rect r; int id, arg, pane; };
 enum class ViewMode { Icons, Details, Compact };
+enum class IconStyle { Classic, Manila, Tonal, Stack, Squircle, Expressive };  // how folders and files are drawn (the button of the header)
 
 // One entry of the right-click menu; an entry with `children` opens a second panel beside it.
-enum class Act { AddPlace, RemovePlace, ResetPlaces, OpenPlace, Open, OpenWith, OtherApplications, RunExecutable, SetView, SetSort, SortOrder, FoldersFirst, HiddenLast, CopyToPane, MoveToPane, Cut, Copy, CopyPath, CopyFolderPath, EditLocation, CopyPlacePath, CopyNames, Duplicate, NewWindow, Terminal, Paste, Rename, Trash, Delete, Restore, EmptyTrash, NewFolder, NewFile, Convert, Compress, Extract, ExtractHere, SelectAll, Refresh, Hidden, ToggleFavorite, FavoritesFirst, None };
+enum class Act { AddPlace, RemovePlace, ResetPlaces, OpenPlace, Open, OpenWith, OtherApplications, RunExecutable, SetView, SetSort, SortOrder, FoldersFirst, HiddenLast, CopyToPane, MoveToPane, Cut, Copy, CopyPath, CopyFolderPath, EditLocation, CopyPlacePath, CopyNames, Duplicate, NewWindow, Terminal, Paste, Rename, Trash, Delete, Restore, EmptyTrash, NewFolder, NewFile, Convert, Compress, Extract, ExtractHere, SelectAll, Refresh, Hidden, ToggleFavorite, FavoritesFirst, SetIconStyle, None };
 struct MenuItem {
     std::string label;
     const char* icon = "";
@@ -181,6 +183,7 @@ struct App {
     int activePane = 0, hitPane = -1, hoverPane = -1;
     bool split = false;
     bool showHidden = false, spaceAsPercent = true, favoritesFirst = true;
+    IconStyle iconStyle = IconStyle::Expressive;
     std::set<std::string> favorites;  // folders marked as favorites
     std::string terminal = "kitty";
     int focus = 0;
@@ -188,6 +191,19 @@ struct App {
     Clock::time_point caretReset = Clock::now();
     std::vector<std::string> clip;
     bool clipCut = false;
+
+    // The preview that Space opens (src/files/preview.h).
+    bool previewOpen = false, previewLoading = false, previewFailed = false;
+    int previewKind = 0;  // 1 picture, 2 video, 3 text, 4 PDF
+    int previewIndex = -1;
+    std::string previewPath, previewName, previewMeta;
+    cairo_surface_t* previewImage = nullptr;
+    std::vector<std::string> previewLines;
+    double previewScroll = 0;
+    uint64_t previewSerial = 0;
+    struct PreviewResult { uint64_t serial = 0; cairo_surface_t* surface = nullptr; std::vector<std::string> lines; std::string meta; bool ok = false; };
+    std::mutex previewMutex;
+    std::vector<PreviewResult> previewDone;
 
     // Drag and drop (src/files/dnd.h).
     wl_data_device_manager* ddm = nullptr;

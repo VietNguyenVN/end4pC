@@ -181,7 +181,7 @@ void drawHeader(cairo_t* cr, int W) {
     discButton(cr, {x, y, h, h}, BtnUp, "alt-arrow-up", false, false, 0, pane().cwd != "/" && !inTrash());
     x += h + 12;
     const double right = W - kPad;
-    const double closeX = right - h, hiddenX = closeX - 6 - h, sortX = hiddenX - 6 - h, viewX = sortX - 6 - h;
+    const double closeX = right - h, hiddenX = closeX - 6 - h, styleX = hiddenX - 6 - h, sortX = styleX - 6 - h, viewX = sortX - 6 - h;
     const double splitX = viewX - 6 - h;
     const double searchW = g.split ? splitX - 12 - x : std::clamp(W * 0.2, 150.0, 260.0);
     const double searchX = splitX - 12 - searchW;
@@ -190,6 +190,7 @@ void drawHeader(cairo_t* cr, int W) {
     drawField(cr, {searchX, y, searchW, h}, SearchField, pane().search, 1, i18n::tr("Search"), true);
     discButton(cr, {viewX, y, h, h}, BtnView, pane().mode == ViewMode::Icons ? "widget" : pane().mode == ViewMode::Compact ? "widget-2" : "list");
     discButton(cr, {sortX, y, h, h}, BtnSort, pane().descending ? "sort-from-top-to-bottom" : "sort-from-bottom-to-top");
+    discButton(cr, {styleX, y, h, h}, BtnStyle, "palette");
     discButton(cr, {hiddenX, y, h, h}, BtnHidden, g.showHidden ? "eye" : "eye-closed", g.showHidden);
     discButton(cr, {closeX, y, h, h}, BtnClose, "close-circle", false, true);
 }
@@ -290,9 +291,316 @@ void drawSidebar(cairo_t* cr, const Rect& card) {
 }
 
 // ---- the files -------------------------------------------------------------------------------------------------------------------------
+// Little drawings instead of an icon in a tile: a chunky folder, and a sheet with a scooped corner that carries the extension and a cookie badge
+// (its lobes and its glyph tell the kind). Everything is drawn in a 96 x 96 box and scaled, in the colours of the shell.
+void cookiePath(cairo_t* cr, double cx, double cy, double R, int lobes, double amp) {
+    for (int i = 0; i <= 72; i++) {
+        const double t = i / 72.0 * 2 * M_PI, r = R * (1 + amp * std::cos(lobes * t));
+        if (i == 0) cairo_move_to(cr, cx + r * std::cos(t), cy + r * std::sin(t));
+        else cairo_line_to(cr, cx + r * std::cos(t), cy + r * std::sin(t));
+    }
+    cairo_close_path(cr);
+}
+// The glyph of a kind in a 24 x 24 box at (cx, cy) with side `s`.
+void kindGlyph(cairo_t* cr, Kind k, bool exe, double cx, double cy, double s, const Color& c) {
+    cairo_save(cr);
+    cairo_translate(cr, cx - s / 2, cy - s / 2);
+    cairo_scale(cr, s / 24, s / 24);
+    src(cr, c);
+    cairo_set_line_width(cr, 2.4);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    if (exe) { cairo_move_to(cr, 4, 6); cairo_line_to(cr, 12, 12); cairo_line_to(cr, 4, 18); cairo_move_to(cr, 14, 19); cairo_line_to(cr, 21, 19); cairo_stroke(cr); }
+    else switch (k) {
+        case Kind::Code: cairo_move_to(cr, 8, 6); cairo_line_to(cr, 2, 12); cairo_line_to(cr, 8, 18); cairo_move_to(cr, 16, 6); cairo_line_to(cr, 22, 12); cairo_line_to(cr, 16, 18); cairo_stroke(cr); break;
+        case Kind::Text: for (int i = 0; i < 3; i++) { cairo_move_to(cr, 3, 5 + 5 * i); cairo_line_to(cr, 21, 5 + 5 * i); } cairo_move_to(cr, 3, 20); cairo_line_to(cr, 14, 20); cairo_stroke(cr); break;
+        case Kind::Pdf: cairo_move_to(cr, 3, 19); cairo_curve_to(cr, 9, 3, 12, 3, 12, 11); cairo_curve_to(cr, 12, 19, 15, 21, 21, 14); cairo_stroke(cr); break;
+        case Kind::Image:
+            rrect(cr, 2, 4, 20, 16, 3); cairo_stroke(cr);
+            cairo_arc(cr, 8, 9.5, 2, 0, 2 * M_PI); cairo_fill(cr);
+            cairo_move_to(cr, 3, 19); cairo_line_to(cr, 9, 13); cairo_line_to(cr, 13, 17); cairo_line_to(cr, 16, 14); cairo_line_to(cr, 21, 19); cairo_close_path(cr); cairo_fill(cr);
+            break;
+        case Kind::Video: rrect(cr, 2, 4, 20, 16, 4); cairo_stroke(cr); cairo_move_to(cr, 10, 8.5); cairo_line_to(cr, 16, 12); cairo_line_to(cr, 10, 15.5); cairo_close_path(cr); cairo_fill(cr); break;
+        case Kind::Audio:
+            cairo_arc(cr, 7, 18, 3.5, 0, 2 * M_PI); cairo_fill(cr);
+            cairo_arc(cr, 17, 16, 3.5, 0, 2 * M_PI); cairo_fill(cr);
+            cairo_move_to(cr, 10.5, 18); cairo_line_to(cr, 10.5, 5); cairo_line_to(cr, 20.5, 3); cairo_line_to(cr, 20.5, 16); cairo_stroke(cr);
+            break;
+        case Kind::Archive:
+            rrect(cr, 4, 2, 16, 20, 3); cairo_stroke(cr);
+            for (double y : {2.0, 10.0}) { cairo_rectangle(cr, 10, y, 4, 4); cairo_fill(cr); }
+            cairo_rectangle(cr, 12, 6, 2, 4); cairo_fill(cr);
+            cairo_rectangle(cr, 10, 14, 2, 3); cairo_fill(cr);
+            break;
+        default:  // a question mark
+            cairo_arc(cr, 12, 9.5, 4, M_PI * 0.95, M_PI * 2.35); cairo_curve_to(cr, 14.5, 13, 12, 13.5, 12, 15.5); cairo_stroke(cr);
+            cairo_arc(cr, 12, 19.5, 1.4, 0, 2 * M_PI); cairo_fill(cr);
+            break;
+    }
+    cairo_restore(cr);
+}
+void drawIllustrationE(cairo_t* cr, const Entry& e, double x, double y, double size, bool favorite, double opacity) {
+    const double s = size / 96.0;
+    cairo_push_group(cr);
+    cairo_save(cr);
+    cairo_translate(cr, x, y);
+    cairo_scale(cr, s, s);
+    if (e.dir) {
+        if (favorite) { cookiePath(cr, 48, 50, 47, 12, 0.05); src(cr, color("primary"), 0.22); cairo_fill(cr); }
+        // the back and the front have to stand out from the highlight of a selected cell, so the back is a lighter brown than the tile colours
+        const Color back = mix(color("primary_container"), color("primary"), 0.45), front = color("primary");
+        src(cr, back);
+        rrect(cr, 4, 16, 88, 70, 24); cairo_fill(cr);
+        rrect(cr, 4, 8, 44, 30, 15); cairo_fill(cr);
+        src(cr, color("on_primary_container"), 0.9);
+        rrect(cr, 16, 24, 64, 12, 6); cairo_fill(cr);
+        src(cr, front);
+        rrect(cr, 4, 34, 88, 52, 24); cairo_fill(cr);
+        src(cr, color("on_primary"), 0.35);
+        rrect(cr, 36, 52, 24, 7, 3.5); cairo_fill(cr);
+        cairo_restore(cr);
+        cairo_pop_group_to_source(cr);
+        cairo_paint_with_alpha(cr, opacity);
+        return;
+    }
+    const bool exe = e.executable && e.regular && e.kind == Kind::Other;
+    // the sheet, with a scooped corner
+    src(cr, mix(color("on_surface"), color("surface_container_highest"), 0.22));
+    cairo_move_to(cr, 32, 6); cairo_line_to(cr, 52, 6);
+    cairo_arc_negative(cr, 80, 6, 28, M_PI, M_PI / 2);
+    cairo_line_to(cr, 80, 72); cairo_curve_to(cr, 80, 84, 74, 90, 62, 90);
+    cairo_line_to(cr, 32, 90); cairo_curve_to(cr, 20, 90, 14, 84, 14, 72);
+    cairo_line_to(cr, 14, 24); cairo_curve_to(cr, 14, 12, 20, 6, 32, 6);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+    // the badge: a cookie whose number of lobes tells the kind
+    Color hi = color("outline"), hiOn = color("surface");
+    int lobes = 4;
+    switch (e.kind) {
+        case Kind::Pdf: hi = color("error"); hiOn = color("on_error"); lobes = 8; break;
+        case Kind::Text: hi = color("on_surface_variant"); hiOn = color("surface_container_high"); lobes = 6; break;
+        case Kind::Code: hi = color("primary"); hiOn = color("on_primary"); lobes = 7; break;
+        case Kind::Image: hi = color("tertiary"); hiOn = color("on_tertiary"); lobes = 9; break;
+        case Kind::Video: hi = color("tertiary"); hiOn = color("on_tertiary"); lobes = 10; break;
+        case Kind::Audio: hi = color("secondary"); hiOn = color("on_secondary"); lobes = 12; break;
+        case Kind::Archive: hi = color("secondary"); hiOn = color("on_secondary"); lobes = 5; break;
+        default: break;
+    }
+    if (exe) { hi = color("primary_fixed"); hiOn = color("on_primary_fixed"); lobes = 11; }
+    cookiePath(cr, 62, 68, 25, lobes, 0.07);
+    src(cr, hi);
+    cairo_fill(cr);
+    kindGlyph(cr, e.kind, exe, 62, 68, 22, hiOn);
+    cairo_restore(cr);
+    // the extension on the sheet (only when there is room to read it)
+    if (size >= 56 && !e.extension.empty()) {
+        std::string ext = e.extension.size() > 4 ? e.extension.substr(0, 4) : e.extension;
+        for (char& c : ext) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        const double px = (ext.size() > 3 ? 11 : 13) * s;
+        text(cr, ext, x + 24 * s, y + 20 * s, px, true, color("on_surface_variant"), 1, 40 * s, 0);
+    }
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, opacity);
+}
+
+// The palette of a kind (container, what is written on it, the bright accent and what is written on that).
+struct KindPal { Color c, on, hi, hiOn; };
+KindPal kindPal(const Entry& e) {
+    const bool exe = e.executable && e.regular && e.kind == Kind::Other;
+    if (exe) return {color("primary_fixed_dim"), color("on_primary"), color("primary_fixed"), color("on_primary_fixed")};
+    switch (e.kind) {
+        case Kind::Pdf: return {color("error_container"), color("on_error_container"), color("error"), color("on_error")};
+        case Kind::Text: return {color("surface_container_highest"), color("on_surface_variant"), color("on_surface_variant"), color("surface_container_high")};
+        case Kind::Code: return {color("primary_container"), color("on_primary_container"), color("primary"), color("on_primary")};
+        case Kind::Image: case Kind::Video: return {color("tertiary_container"), color("on_tertiary_container"), color("tertiary"), color("on_tertiary")};
+        case Kind::Audio: case Kind::Archive: return {color("secondary_container"), color("on_secondary_container"), color("secondary"), color("on_secondary")};
+        default: return {color("surface_variant"), color("on_surface_variant"), color("outline"), color("surface")};
+    }
+}
+std::string extLabel(const Entry& e) {
+    std::string ext = e.extension.size() > 4 ? e.extension.substr(0, 4) : e.extension;
+    for (char& c : ext) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return ext;
+}
+// The folders of the styles take their back lighter than the tile colours, so they stand out from the highlight of a selected cell.
+Color lifted(const char* base, const char* accent) { return mix(color(base), color(accent), 0.45); }
+void favoriteCookie(cairo_t* cr) { cookiePath(cr, 48, 50, 47, 12, 0.05); src(cr, color("primary"), 0.22); cairo_fill(cr); }
+
+// A: the classic manila folder, and a coloured sheet with a folded corner, the extension and a glyph.
+void drawManila(cairo_t* cr, const Entry& e, double x, double y, double size, bool favorite, double opacity) {
+    const double s = size / 96.0;
+    cairo_push_group(cr);
+    cairo_save(cr);
+    cairo_translate(cr, x, y);
+    cairo_scale(cr, s, s);
+    if (e.dir) {
+        if (favorite) favoriteCookie(cr);
+        src(cr, lifted("primary_container", "primary"));
+        rrect(cr, 6, 14, 84, 72, 12); cairo_fill(cr);
+        cairo_move_to(cr, 8, 24); cairo_line_to(cr, 8, 20); cairo_curve_to(cr, 8, 12, 14, 8, 20, 8); cairo_line_to(cr, 34, 8); cairo_curve_to(cr, 38, 8, 40, 10, 42, 14); cairo_line_to(cr, 46, 22); cairo_close_path(cr); cairo_fill(cr);
+        src(cr, color("on_primary_container"), 0.9);
+        rrect(cr, 14, 22, 68, 18, 3); cairo_fill(cr);
+        src(cr, color("primary"));
+        rrect(cr, 6, 32, 84, 54, 12); cairo_fill(cr);
+        src(cr, color("on_primary"), 0.25);
+        rrect(cr, 38, 52, 20, 6, 3); cairo_fill(cr);
+        cairo_restore(cr);
+    } else {
+        const KindPal p = kindPal(e);
+        cairo_move_to(cr, 32, 8); cairo_line_to(cr, 58, 8); cairo_line_to(cr, 80, 30); cairo_line_to(cr, 80, 72); cairo_curve_to(cr, 80, 84, 74, 88, 64, 88);
+        cairo_line_to(cr, 32, 88); cairo_curve_to(cr, 20, 88, 16, 82, 16, 72); cairo_line_to(cr, 16, 24); cairo_curve_to(cr, 16, 12, 20, 8, 32, 8); cairo_close_path(cr);
+        src(cr, p.c); cairo_fill(cr);
+        cairo_move_to(cr, 58, 8); cairo_line_to(cr, 80, 30); cairo_line_to(cr, 66, 30); cairo_curve_to(cr, 60, 30, 58, 28, 58, 22); cairo_close_path(cr);
+        src(cr, p.on, 0.28); cairo_fill(cr);
+        kindGlyph(cr, e.kind, e.executable && e.regular && e.kind == Kind::Other, 48, 40, 18, p.on);
+        cairo_restore(cr);
+        const std::string ext = extLabel(e);
+        if (size >= 56 && !ext.empty()) text(cr, ext, x + 16 * s, y + 62 * s, (ext.size() <= 2 ? 22 : ext.size() == 3 ? 17 : 13) * s, true, p.on, 1, 64 * s, 1);
+    }
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, opacity);
+}
+
+// B: flat and tonal: a rounded folder, and a plain sheet with the glyph of its kind.
+void drawTonal(cairo_t* cr, const Entry& e, double x, double y, double size, bool favorite, double opacity) {
+    const double s = size / 96.0;
+    cairo_push_group(cr);
+    cairo_save(cr);
+    cairo_translate(cr, x, y);
+    cairo_scale(cr, s, s);
+    if (e.dir) {
+        if (favorite) favoriteCookie(cr);
+        src(cr, lifted("tertiary_container", "tertiary"));
+        rrect(cr, 6, 16, 84, 70, 16); cairo_fill(cr);
+        rrect(cr, 6, 8, 38, 22, 10); cairo_fill(cr);
+        src(cr, color("tertiary"));
+        rrect(cr, 6, 34, 84, 52, 16); cairo_fill(cr);
+        cairo_restore(cr);
+    } else {
+        const KindPal p = kindPal(e);
+        src(cr, mix(color("on_surface"), color("surface_container_highest"), 0.22));
+        rrect(cr, 16, 8, 64, 80, 16); cairo_fill(cr);
+        kindGlyph(cr, e.kind, e.executable && e.regular && e.kind == Kind::Other, 48, 44, 30, p.hi);
+        cairo_restore(cr);
+        const std::string ext = extLabel(e);
+        if (size >= 56 && !ext.empty()) text(cr, ext, x + 16 * s, y + 66 * s, (ext.size() > 3 ? 11 : 13) * s, true, color("on_surface_variant"), 1, 64 * s, 1);
+    }
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, opacity);
+}
+
+// C: a paper stack: a tilted sheet behind, a warm sheet in front with the extension, a fold of the colour of its kind; the folder holds a tilted paper.
+void drawStack(cairo_t* cr, const Entry& e, double x, double y, double size, bool favorite, double opacity) {
+    const double s = size / 96.0;
+    cairo_push_group(cr);
+    cairo_save(cr);
+    cairo_translate(cr, x, y);
+    cairo_scale(cr, s, s);
+    if (e.dir) {
+        if (favorite) favoriteCookie(cr);
+        src(cr, lifted("tertiary_container", "tertiary"));
+        rrect(cr, 6, 18, 84, 68, 10); cairo_fill(cr);
+        cairo_move_to(cr, 6, 28); cairo_line_to(cr, 6, 14); cairo_curve_to(cr, 6, 9, 9, 8, 14, 8); cairo_line_to(cr, 32, 8); cairo_line_to(cr, 44, 20); cairo_line_to(cr, 44, 28); cairo_close_path(cr); cairo_fill(cr);
+        cairo_save(cr);
+        cairo_translate(cr, 48, 40); cairo_rotate(cr, -4 * M_PI / 180); cairo_translate(cr, -48, -40);
+        src(cr, color("on_tertiary_container"), 0.92);
+        rrect(cr, 16, 22, 64, 30, 4); cairo_fill(cr);
+        cairo_restore(cr);
+        src(cr, color("tertiary"));
+        rrect(cr, 6, 38, 84, 48, 10); cairo_fill(cr);
+        cairo_restore(cr);
+    } else {
+        const KindPal p = kindPal(e);
+        cairo_save(cr);
+        cairo_translate(cr, 48, 48); cairo_rotate(cr, 6 * M_PI / 180); cairo_translate(cr, -48, -48);
+        src(cr, mix(color("on_surface"), color("surface_container_highest"), 0.14));
+        rrect(cr, 18, 10, 60, 76, 4); cairo_fill(cr);
+        cairo_restore(cr);
+        cairo_save(cr);
+        cairo_translate(cr, 48, 48); cairo_rotate(cr, -3 * M_PI / 180); cairo_translate(cr, -48, -48);
+        src(cr, color("primary_fixed"));
+        rrect(cr, 16, 12, 60, 76, 4); cairo_fill(cr);
+        src(cr, p.hi);
+        cairo_move_to(cr, 60, 12); cairo_line_to(cr, 76, 28); cairo_line_to(cr, 64, 28); cairo_curve_to(cr, 60, 28, 60, 26, 60, 22); cairo_close_path(cr); cairo_fill(cr);
+        cairo_restore(cr);
+        cairo_restore(cr);
+        const std::string ext = extLabel(e);
+        if (size >= 40 && !ext.empty()) text(cr, ext, x + 16 * s, y + 42 * s, (ext.size() <= 2 ? 24 : ext.size() == 3 ? 19 : 14) * s, true, color("on_primary_fixed"), 1, 60 * s, 1);
+    }
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, opacity);
+}
+
+// D: rounded sheets with a cut corner and the extension as a big monogram; a rounded two-tone folder.
+void drawSquircle(cairo_t* cr, const Entry& e, double x, double y, double size, bool favorite, double opacity) {
+    const double s = size / 96.0;
+    cairo_push_group(cr);
+    cairo_save(cr);
+    cairo_translate(cr, x, y);
+    cairo_scale(cr, s, s);
+    if (e.dir) {
+        if (favorite) favoriteCookie(cr);
+        src(cr, lifted("secondary_container", "secondary"));
+        rrect(cr, 6, 14, 40, 30, 14); cairo_fill(cr);
+        rrect(cr, 6, 22, 84, 64, 22); cairo_fill(cr);
+        src(cr, color("secondary"));
+        rrect(cr, 6, 40, 84, 46, 22); cairo_fill(cr);
+        cairo_restore(cr);
+    } else {
+        const KindPal p = kindPal(e);
+        cairo_move_to(cr, 34, 8); cairo_line_to(cr, 60, 8); cairo_line_to(cr, 84, 32); cairo_line_to(cr, 84, 68); cairo_curve_to(cr, 84, 82, 78, 88, 64, 88);
+        cairo_line_to(cr, 32, 88); cairo_curve_to(cr, 18, 88, 12, 82, 12, 68); cairo_line_to(cr, 12, 28); cairo_curve_to(cr, 12, 14, 18, 8, 34, 8); cairo_close_path(cr);
+        src(cr, p.c); cairo_fill(cr);
+        src(cr, p.on, 0.22);
+        cairo_move_to(cr, 60, 8); cairo_line_to(cr, 84, 32); cairo_line_to(cr, 70, 32); cairo_curve_to(cr, 62, 32, 60, 30, 60, 22); cairo_close_path(cr); cairo_fill(cr);
+        cairo_restore(cr);
+        const std::string ext = extLabel(e);
+        if (!ext.empty()) text(cr, ext, x + 12 * s, y + 36 * s, (ext.size() <= 2 ? 30 : ext.size() == 3 ? 23 : 18) * s, true, p.on, 1, 72 * s, 1);
+        else {
+            cairo_save(cr);
+            cairo_translate(cr, x, y); cairo_scale(cr, s, s);
+            kindGlyph(cr, e.kind, e.executable && e.regular && e.kind == Kind::Other, 48, 50, 28, p.on);
+            cairo_restore(cr);
+        }
+    }
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, opacity);
+}
+
+// The tile of the old look: an icon in a rounded square.
+void drawClassicTile(cairo_t* cr, const Entry& e, double x, double y, double size, double radius, bool favorite, double opacity) {
+    const auto [bgName, fgName] = tileColors(e.kind);
+    src(cr, color(bgName), opacity);
+    rrect(cr, x, y, size, size, radius);
+    cairo_fill(cr);
+    if (favorite) {
+        cairo_save(cr);
+        rrect(cr, x, y, size, size, radius);
+        cairo_clip(cr);
+        shapePath(cr, "Cookie12Sided", x + size * 0.44 - size / 2, y + size * 0.56 - size / 2, size);
+        src(cr, color(fgName), 0.21 * opacity);
+        cairo_fill(cr);
+        cairo_restore(cr);
+    }
+    const int is = static_cast<int>(size * 0.5);
+    icon(cr, iconFor(e.kind), x + (size - is) / 2.0, y + (size - is) / 2.0, is, color(fgName), opacity);
+}
+
+void drawIllustration(cairo_t* cr, const Entry& e, double x, double y, double size, double radius, bool favorite, double opacity) {
+    switch (g.iconStyle) {
+        case IconStyle::Classic: drawClassicTile(cr, e, x, y, size, radius, favorite, opacity); break;
+        case IconStyle::Manila: drawManila(cr, e, x, y, size, favorite, opacity); break;
+        case IconStyle::Tonal: drawTonal(cr, e, x, y, size, favorite, opacity); break;
+        case IconStyle::Stack: drawStack(cr, e, x, y, size, favorite, opacity); break;
+        case IconStyle::Squircle: drawSquircle(cr, e, x, y, size, favorite, opacity); break;
+        default: drawIllustrationE(cr, e, x, y, size, favorite, opacity); break;
+    }
+}
+
 // The picture of a file in a square: its thumbnail (images), or a coloured tile with the icon of its kind.
 constexpr double kHiddenInk = 0.48;
 void drawTile(cairo_t* cr, const Entry& e, double x, double y, double size, double radius, bool selectedNow) {
+    (void)selectedNow;  // (the drawings stand out from the highlight of a selected cell by themselves)
     const double opacity = e.hidden ? kHiddenInk : 1.0;
     const auto [bgName, fgName] = tileColors(e.kind);
     const bool isPicture = e.kind == Kind::Image && e.regular && e.size < 80u * 1024 * 1024;
@@ -312,23 +620,13 @@ void drawTile(cairo_t* cr, const Entry& e, double x, double y, double size, doub
     }
     // The tile of the kind: for a picture still being made it is a quiet neutral square (not the loud colour of the kinds), so the picture arriving is gentle.
     if (!th || alpha < 1) {
-        src(cr, color(isPicture ? "surface_container_highest" : selectedNow && e.kind != Kind::Folder ? "surface_container_highest" : bgName), opacity);
-        rrect(cr, x, y, size, size, radius);
-        cairo_fill(cr);
-        const int is = static_cast<int>(size * 0.5);
-        const double ix = x + (size - is) / 2.0, iy = y + (size - is) / 2.0;  // (the folder is where it is on every tile, favorite or not)
-        if (e.dir && e.favorite) {
-            // A favorite folder: a big soft Material shape that covers the whole folder, pushed toward the bottom left so the tile cuts it there; the folder does not move
-            const double shape = size, cx = x + size * 0.44, cy = y + size * 0.56;
-            cairo_save(cr);
+        if (isPicture) {  // a picture on its way: a quiet square
+            src(cr, color("surface_container_highest"), opacity);
             rrect(cr, x, y, size, size, radius);
-            cairo_clip(cr);
-            shapePath(cr, "Cookie12Sided", cx - shape / 2, cy - shape / 2, shape);
-            src(cr, color(fgName), 0.21 * opacity);
             cairo_fill(cr);
-            cairo_restore(cr);
-        }
-        icon(cr, iconFor(e.kind), ix, iy, is, color(isPicture ? "on_surface_variant" : fgName), (isPicture ? 0.35 : 1.0) * opacity);
+            const int is = static_cast<int>(size * 0.5);
+            icon(cr, iconFor(e.kind), x + (size - is) / 2.0, y + (size - is) / 2.0, is, color("on_surface_variant"), 0.35 * opacity);
+        } else drawIllustration(cr, e, x, y, size, radius, e.dir && e.favorite, opacity);  // a folder or a file: its little drawing
     }
     if (th) {
         cairo_save(cr);
@@ -926,6 +1224,104 @@ void drawToast(cairo_t* cr, int W, int H) {
     text(cr, g.toast, x + 24, y + 14, 15, false, color("inverse_on_surface"), 1, w - 48);
 }
 
+// ---- the preview ------------------------------------------------------------------------------------------------------------------------
+constexpr double kPreviewLine = 18;
+void drawPreview(cairo_t* cr, int W, int H) {
+    if (!g.previewOpen) return;
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.42);
+    cairo_rectangle(cr, 0, 0, W, H);
+    cairo_fill(cr);
+    hot({0, 0, double(W), double(H)}, Scrim, 0);
+    const double w = std::min(1000.0, W - 80.0), h = std::min(720.0, H - 80.0), x = (W - w) / 2, y = (H - h) / 2;
+    src(cr, color("surface_container_high"));
+    rrect(cr, x, y, w, h, 28);
+    cairo_fill(cr);
+    hot({x, y, w, h}, Scrim, 1);
+    const std::string openLabel = i18n::tr("Open");
+    const double openW = textWidth(openLabel, 14, true) + 40;
+    text(cr, g.previewName, x + 28, y + 20, 18, true, color("on_surface"), 1, w - 56 - 52 - openW - 12);
+    text(cr, g.previewMeta, x + 28, y + 48, 13, false, color("on_surface_variant"), 1, w - 56 - 52 - openW - 12);
+    discButton(cr, {x + w - 28 - 40, y + 20, 40, 40}, PreviewClose, "close-circle");
+    {  // Open: a tonal pill
+        const Rect b{x + w - 28 - 40 - 12 - openW, y + 24, openW, 32};
+        const bool hov = hot(b, PreviewOpen);
+        src(cr, color("secondary_container"));
+        rrect(cr, b.x, b.y, b.w, b.h, 16);
+        cairo_fill(cr);
+        if (hov) { src(cr, color("on_secondary_container"), 0.1); rrect(cr, b.x, b.y, b.w, b.h, 16); cairo_fill(cr); }
+        text(cr, openLabel, b.x, b.y + 6, 14, true, color("on_secondary_container"), 1, b.w, 1);
+    }
+    const Rect area{x + 28, y + 76, w - 56, h - 76 - 28};
+    src(cr, color("surface_container_lowest"));
+    rrect(cr, area.x, area.y, area.w, area.h, 18);
+    cairo_fill(cr);
+    cairo_save(cr);
+    rrect(cr, area.x, area.y, area.w, area.h, 18);
+    cairo_clip(cr);
+    if (g.previewLoading) {
+        const double t = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+        src(cr, color("primary"));
+        cairo_set_line_width(cr, 3);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_new_path(cr);
+        cairo_arc(cr, area.x + area.w / 2, area.y + area.h / 2 - 12, 14, t * 5, t * 5 + 4.2);
+        cairo_stroke(cr);
+        text(cr, i18n::tr("Loading…"), area.x, area.y + area.h / 2 + 14, 15, false, color("on_surface_variant"), 1, area.w, 1);
+        g.animating = true;
+    } else if (g.previewFailed) {
+        text(cr, i18n::tr("No preview available"), area.x, area.y + area.h / 2 - 10, 16, false, color("on_surface_variant"), 1, area.w, 1);
+    } else if (g.previewImage) {
+        const double iw = cairo_image_surface_get_width(g.previewImage), ih = cairo_image_surface_get_height(g.previewImage);
+        const double sc = std::min((area.w - 24) / iw, (area.h - 24) / ih);
+        cairo_translate(cr, area.x + area.w / 2, area.y + area.h / 2);
+        cairo_scale(cr, sc, sc);
+        cairo_set_source_surface(cr, g.previewImage, -iw / 2, -ih / 2);
+        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+        cairo_paint(cr);
+    } else if (!g.previewLines.empty()) {
+        PangoLayout* l = pango_cairo_create_layout(cr);
+        PangoFontDescription* d = pango_font_description_from_string("JetBrainsMono Nerd Font Mono,JetBrains Mono,DejaVu Sans Mono,Monospace");
+        pango_font_description_set_absolute_size(d, 13 * PANGO_SCALE);
+        pango_layout_set_font_description(l, d);
+        pango_font_description_free(d);
+        const int total = static_cast<int>(g.previewLines.size());
+        const double max = std::max(0.0, total * kPreviewLine - area.h + 24);
+        g.previewScroll = std::clamp(g.previewScroll, 0.0, max);
+        const int first = std::max(0, static_cast<int>(g.previewScroll / kPreviewLine));
+        const double gutter = 52;
+        for (int i = first; i < total && area.y + 12 + i * kPreviewLine - g.previewScroll < area.y + area.h; i++) {
+            const double ly = area.y + 12 + i * kPreviewLine - g.previewScroll;
+            pango_layout_set_text(l, std::to_string(i + 1).c_str(), -1);
+            src(cr, color("on_surface_variant"), 0.5);
+            int tw = 0, th = 0;
+            pango_layout_get_pixel_size(l, &tw, &th);
+            cairo_move_to(cr, area.x + gutter - 12 - tw, ly);
+            pango_cairo_show_layout(cr, l);
+            pango_layout_set_text(l, g.previewLines[static_cast<size_t>(i)].c_str(), -1);
+            src(cr, color("on_surface"));
+            cairo_move_to(cr, area.x + gutter, ly);
+            pango_cairo_show_layout(cr, l);
+        }
+        g_object_unref(l);
+        if (max > 0) {
+            const double th = std::max(36.0, area.h * area.h / (area.h + max)), ty = area.y + (area.h - th) * (g.previewScroll / max);
+            src(cr, color("on_surface_variant"), 0.35);
+            rrect(cr, area.x + area.w - 8, ty, 4, th, 2);
+            cairo_fill(cr);
+        }
+    }
+    cairo_restore(cr);
+    // the arrows to the files beside this one
+    for (int side = 0; side < 2; side++) {
+        const Rect b{side == 0 ? area.x + 12 : area.x + area.w - 12 - 44, area.y + area.h / 2 - 22, 44, 44};
+        const bool hov = hot(b, side == 0 ? PreviewPrev : PreviewNext);
+        src(cr, color("surface_container_high"), hov ? 0.96 : 0.8);
+        cairo_arc(cr, b.x + 22, b.y + 22, 22, 0, 2 * M_PI);
+        cairo_fill(cr);
+        icon(cr, side == 0 ? "alt-arrow-left" : "alt-arrow-right", b.x + 10, b.y + 10, 24, color("on_surface"));
+    }
+}
+
 void drawWindow(cairo_t* cr, int W, int H) {
     g.hits.clear();
     g.animating = false;
@@ -948,4 +1344,5 @@ void drawWindow(cairo_t* cr, int W, int H) {
     drawToast(cr, W, H);
     drawMenu(cr, W, H);
     drawDialog(cr, W, H);
+    drawPreview(cr, W, H);
 }
