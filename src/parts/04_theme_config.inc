@@ -45,7 +45,7 @@ bool hotCornerChanged(const Config& a, const Config& b) {
     return a.hotCornerActions != b.hotCornerActions || a.hotCornerWidth != b.hotCornerWidth || a.hotCornerHeight != b.hotCornerHeight || a.hotCornerVisible != b.hotCornerVisible || a.hotCornerHover != b.hotCornerHover;
 }
 bool deskVizChanged(const Config& a, const Config& b) {
-    return a.deskVizStyle != b.deskVizStyle || a.deskVizPos != b.deskVizPos || a.deskVizColor != b.deskVizColor || a.deskVizSize != b.deskVizSize || a.deskVizBars != b.deskVizBars;
+    return a.deskVizStyle != b.deskVizStyle || a.deskVizPos != b.deskVizPos || a.deskVizColor != b.deskVizColor || a.deskVizSize != b.deskVizSize || a.deskVizBars != b.deskVizBars || a.visualizerFps != b.visualizerFps;
 }
 std::string generatedDir() { return stateDir() + "/generated"; }
 
@@ -319,6 +319,7 @@ Config sanitized(Config c) {
     if (!inList(kDeskVizColors, c.deskVizColor)) c.deskVizColor = "gradient";
     c.deskVizSize = std::clamp(c.deskVizSize, 80, 600);
     c.deskVizBars = std::clamp(c.deskVizBars, 12, 96);
+    c.visualizerFps = c.visualizerFps == 30 ? 30 : 60;
     if (!inList(kTextFonts, c.customTextFont)) c.customTextFont = "Display";
     if (!inList(kTextColors, c.customTextColor)) c.customTextColor = "on_surface";
     if (!inList(kTextAligns, c.customTextAlign)) c.customTextAlign = "center";
@@ -638,6 +639,7 @@ bool loadConfig(App& app) {
         readStringKey(t, "deskVizColor", next.deskVizColor);
         readIntKey(t, "deskVizSize", next.deskVizSize);
         readIntKey(t, "deskVizBars", next.deskVizBars);
+        readIntKey(t, "visualizerFps", next.visualizerFps);
         readStringKey(t, "customTextFont", next.customTextFont);
         readStringKey(t, "customTextFontName", next.customTextFontName);
         readStringKey(t, "customTextColor", next.customTextColor);
@@ -972,6 +974,7 @@ void saveConfig(const App& app) {
           << "  \"deskVizColor\": \"" << app.cfg.deskVizColor << "\",\n"
           << "  \"deskVizSize\": " << app.cfg.deskVizSize << ",\n"
           << "  \"deskVizBars\": " << app.cfg.deskVizBars << ",\n"
+          << "  \"visualizerFps\": " << app.cfg.visualizerFps << ",\n"
           << "  \"customTextFont\": \"" << app.cfg.customTextFont << "\",\n"
           << "  \"customTextFontName\": \"" << app.cfg.customTextFontName << "\",\n"
           << "  \"customTextColor\": \"" << app.cfg.customTextColor << "\",\n"
@@ -1254,6 +1257,9 @@ std::string setConfig(App& app, const std::string& key, const std::string& value
         (key == "customTextFont" ? next.customTextFont : key == "customTextColor" ? next.customTextColor : next.customTextAlign) = value;
     } else if (key == "customTextFit" || key == "customTextSize" || key == "customTextBold" || key == "customTextItalic" || key == "customTextShadow") {
         (key == "customTextFit" ? next.customTextFit : key == "customTextSize" ? next.customTextSize : key == "customTextBold" ? next.customTextBold : key == "customTextItalic" ? next.customTextItalic : next.customTextShadow) = std::atoi(value.c_str());
+    } else if (key == "visualizerFps") {
+        if (value != "30" && value != "60") return "value must be 30 or 60";
+        next.visualizerFps = std::atoi(value.c_str());
     } else if (key == "deskVizSize" || key == "deskVizBars") {
         (key == "deskVizSize" ? next.deskVizSize : next.deskVizBars) = std::atoi(value.c_str());
     } else if (key == "clockPixel") {

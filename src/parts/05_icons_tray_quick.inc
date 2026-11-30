@@ -285,6 +285,7 @@ void trayClick(App& app, int idx, bool right) {
 }
 
 void applyConfig(App& app);
+void syncCava(App& app);
 bool refreshWsApps(App& app);
 void drawAll(App& app);
 

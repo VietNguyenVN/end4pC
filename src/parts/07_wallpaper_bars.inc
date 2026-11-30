@@ -901,6 +901,7 @@ void applyConfig(App& app) {
             closeOsd(app);
         }
     }
+    if (app.media.cavaPid > 0 && app.cavaFps != app.cfg.visualizerFps) syncCava(app);
     barModulesSync(app);
     app.sel.modeTarget = app.cfg.colorMode == "dark" ? 1 : 0;
     drawSelector(app);
