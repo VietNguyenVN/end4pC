@@ -47,6 +47,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 #include "../gui/draw.h"
+#include "shapemenu.h"
 #include "library.h"
 
 struct Field {
@@ -58,7 +59,7 @@ constexpr int kDefaultW = 1000, kDefaultH = 640, kMinW = 820, kMinH = 520;
 // kPad: the padding inside the cards. kEdge, kGap and kTop: the margin of the window, the space between the cards and where they start: the same as in Fil3s.
 constexpr double kPad = 24, kRadius = 36, kLeftW = 400, kEdge = 16, kGap = 12, kTop = 72;
 
-enum Id { None, BtnOpen, BtnClose, TabLyrics, TabQueue, TabPlaylists, BtnShuffle, BtnPrev, BtnPlay, BtnNext, BtnRepeat, Progress, VolumeBar, QueueRow, LyricRow, SearchField, SearchClear, NameField, SaveList, PlaylistRow, PlaylistDelete, UpNext };
+enum Id { None, BtnOpen, BtnClose, TabLyrics, TabQueue, TabPlaylists, BtnShuffle, BtnPrev, BtnPlay, BtnNext, BtnRepeat, Progress, VolumeBar, QueueRow, LyricRow, SearchField, SearchClear, NameField, SaveList, PlaylistRow, PlaylistDelete, UpNext, BtnLyricStyle, ShapeTile, ShapeMenuBg, LyStyleItem, LyStyleMenuBg };
 struct Hit { Rect r; int id, arg; };
 enum class Drag { None, Seek, Volume };
 
@@ -140,7 +141,17 @@ struct App {
     uint64_t lyricsSeen = 0;
     std::vector<LyricLine> lyrics;
     std::string lyricsStatus = "idle";
-    double lyScroll = 0, lyHeightsWidth = 0;
+    double lyScroll = 0, lyHeightsWidth = 0, lyPillY = 0, lyPillH = 0, tabHx = 0, tabHw = 0;
+    bool shapeMenu = false, shapeMenuBusy = false, morphing = false;  // the menu of the shape of the cover; the cover is changing shape
+    double shapeMenuX = 0, shapeMenuY = 0;
+    Clock::time_point shapeMenuOpened = Clock::now(), morphStart = Clock::now();
+    std::string morphFrom;
+    Rect coverRect;
+    std::string lyTitle, lyArtist;
+    double lyDuration = 0;
+    bool lyPending = false;  // the lyrics of this track were not asked for yet
+    bool styleMenu = false;  // the drop-down of the look of the lyrics is open
+    bool tabBusy = false;  // the highlight of the tabs is gliding
     std::vector<double> lyHeights;
     Elastic queueBand;
     double queuePos = 0, queueMax = 0;
@@ -201,8 +212,16 @@ void playIndex(int index, bool pushHistory = true, bool autoplay = true) {
     if (!g.engine->open(g.queue[static_cast<size_t>(index)].path, autoplay)) {
         std::fprintf(stderr, "play3r: %s: %s\n", g.queue[static_cast<size_t>(index)].path.c_str(), g.engine->error().c_str());
     }
-    requestLyrics(full.title, full.artist, g.engine->duration() > 0 ? g.engine->duration() : full.duration);
+    // The lyrics are only asked for (and drawn, and animated) while their tab is open: tick() does it when the tab is shown.
+    g.lyTitle = full.title;
+    g.lyArtist = full.artist;
+    g.lyDuration = g.engine->duration() > 0 ? g.engine->duration() : full.duration;
+    g.lyPending = true;
+    requestLyrics(g.lyTitle, g.lyArtist, g.lyDuration, false);
+    g.lyrics.clear();
+    g.lyricsStatus = "idle";
     g.lyScroll = 0;
+    g.lyPillH = 0;
     g.queueToCurrent = true;
     g.dirty = true;
 }

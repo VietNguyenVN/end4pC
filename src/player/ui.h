@@ -14,6 +14,17 @@ bool hotIn(const Rect& r, const Rect& visible, int id, int arg = 0) {
     return hot({x0, y0, x1 - x0, y1 - y0}, id, arg);
 }
 
+// An empty tab: a Material shape with an icon in it and what it says under it (every empty state of the programs looks like this).
+void placeholder(cairo_t* cr, const Rect& area, const char* ic, const std::string& msg) {
+    constexpr double shape = 120, gap = 20, textH = 24;
+    const double top = area.y + std::max(0.0, (area.h - (shape + gap + textH)) / 2), cx = area.x + area.w / 2;
+    shapePath(cr, "Cookie9Sided", cx - shape / 2, top, shape);
+    src(cr, color("primary_container"));
+    cairo_fill(cr);
+    icon(cr, ic, cx - 30, top + shape / 2 - 30, 60, color("on_primary_container"));
+    text(cr, msg, area.x + 16, top + shape + gap, 17, false, color("on_surface_variant"), 0.9, area.w - 32, 1);
+}
+
 // A round button of the controls: a tonal disc (or a filled one) with an icon, or just an icon.
 void roundButton(cairo_t* cr, const Rect& r, int id, const char* name, bool filled, bool active, double iconSize) {
     const bool hov = hot(r, id);
@@ -26,17 +37,6 @@ void roundButton(cairo_t* cr, const Rect& r, int id, const char* name, bool fill
         cairo_fill(cr);
     }
     icon(cr, name, r.x + (r.w - iconSize) / 2, r.y + (r.h - iconSize) / 2, static_cast<int>(iconSize), fg);
-}
-
-void pill(cairo_t* cr, const Rect& r, int id, const std::string& label, const char* ic, bool on) {
-    const bool hov = hot(r, id);
-    const Color bg = on ? color("secondary_container") : color("surface_container_high"), fg = on ? color("on_secondary_container") : color("on_surface");
-    src(cr, hov ? mix(fg, bg, 0.12) : bg);
-    rrect(cr, r.x, r.y, r.w, r.h, r.h / 2);
-    cairo_fill(cr);
-    const double tw = textWidth(label, 15, true), total = 22 + 8 + tw, x = r.x + (r.w - total) / 2;
-    icon(cr, ic, x, r.y + (r.h - 22) / 2, 22, fg);
-    text(cr, label, x + 30, r.y + (r.h - textHeight(label, 15, true)) / 2, 15, true, fg);
 }
 
 // The progress bar: the part already played is a wave that moves while the music plays, the rest a plain line, and a handle in between.
@@ -111,16 +111,15 @@ void drawNowPlaying(cairo_t* cr, const Rect& card) {
     if (extrasH > 0 && barY - 36 - 56 - (card.y + kPad) - 22 < 190) { extrasH = 0; layoutFor(0, volY, ctrlY, barY, coverSize); }
     const double cx = card.x + card.w / 2, coverX = cx - coverSize / 2, coverY = card.y + kPad;
 
-    // The cover on a Material shape. The shaped picture is made once per size (scaling a big JPEG on every frame was most of the work of the program).
+    // The cover on a Material shape (the one the user picked with a right click). The picture is cut to a square at the size it is drawn once; the shape is
+    // the clip, so it can morph into another one when it changes.
     {
         const int px = hidpi::bufferExtent(static_cast<int>(coverSize), g_scale);
         if (!g.coverShaped || g.coverShapedPx != px || g.coverShapedFor != g.cover) {
             if (g.coverShaped) { cairo_surface_destroy(g.coverShaped); g.coverShaped = nullptr; }
             g.coverShaped = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
             cairo_t* c2 = mkcr(g.coverShaped);
-            shapePath(c2, "Cookie12Sided", 0, 0, px);
             if (g.cover) {
-                cairo_clip(c2);
                 const double iw = cairo_image_surface_get_width(g.cover), ih = cairo_image_surface_get_height(g.cover), sc = std::max(px / iw, px / ih);
                 cairo_translate(c2, (px - iw * sc) / 2, (px - ih * sc) / 2);
                 cairo_scale(c2, sc, sc);
@@ -129,19 +128,26 @@ void drawNowPlaying(cairo_t* cr, const Rect& card) {
                 cairo_paint(c2);
             } else {
                 src(c2, color("primary_container"));
-                cairo_fill(c2);
+                cairo_paint(c2);
             }
             cairo_destroy(c2);
             g.coverShapedPx = px;
             g.coverShapedFor = g.cover;
         }
+        const std::string& now = g.saved.coverShape;
+        const double t = g.morphing ? std::chrono::duration<double>(Clock::now() - g.morphStart).count() / kMorphSeconds : 1.0;
+        if (g.morphing && t >= 1) g.morphing = false;
         cairo_save(cr);
+        if (g.morphing) morphPath(cr, g.morphFrom, now, morphEase(t), coverX, coverY, coverSize);
+        else shapePath(cr, now, coverX, coverY, coverSize);
+        cairo_clip(cr);
         cairo_translate(cr, coverX, coverY);
         cairo_scale(cr, coverSize / px, coverSize / px);
         cairo_set_source_surface(cr, g.coverShaped, 0, 0);
         cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
         cairo_paint(cr);
         cairo_restore(cr);
+        g.coverRect = {coverX, coverY, coverSize, coverSize};
     }
     if (!g.cover) icon(cr, "music-notes", coverX + coverSize / 2 - coverSize * 0.18, coverY + coverSize / 2 - coverSize * 0.18, static_cast<int>(coverSize * 0.36), color("on_primary_container"), 0.8);
 
@@ -236,47 +242,7 @@ int currentLyric(double pos) {
     for (size_t i = 0; i < g.lyrics.size(); i++) { if (g.lyrics[i].time <= pos + 0.15) cur = static_cast<int>(i); else break; }
     return cur;
 }
-void drawLyrics(cairo_t* cr, const Rect& area) {
-    if (g.lyrics.empty()) {
-        const std::string msg = g.lyricsStatus == "loading" ? i18n::tr("Searching the lyrics…") : g.current < 0 ? i18n::tr("Play something to see its lyrics") : i18n::tr("No synced lyrics for this song");
-        const double tw = textWidth(msg, 16, false);
-        text(cr, msg, area.x + (area.w - tw) / 2, area.y + area.h / 2 - 10, 16, false, color("on_surface_variant"), 0.8);
-        return;
-    }
-    const double wrap = area.w - 48;
-    if (g.lyHeights.size() != g.lyrics.size() || std::abs(g.lyHeightsWidth - wrap) > 0.5) {
-        g.lyHeights.assign(g.lyrics.size(), 0);
-        for (size_t i = 0; i < g.lyrics.size(); i++) g.lyHeights[i] = textHeight(g.lyrics[i].text.empty() ? "♪" : g.lyrics[i].text, 26, true, wrap) + 22;
-        g.lyHeightsWidth = wrap;
-    }
-    const int cur = currentLyric(g.shownPosition);
-    double offsetOfCur = 0;
-    for (int i = 0; i < cur; i++) offsetOfCur += g.lyHeights[static_cast<size_t>(i)];
-    const double curH = cur >= 0 ? g.lyHeights[static_cast<size_t>(cur)] : 0;
-    const double target = offsetOfCur + curH / 2 - area.h * 0.42;
-    g.lyBusy = std::abs(target - g.lyScroll) > 0.4;
-    g.lyScroll += (target - g.lyScroll) * 0.14;  // eased: the lines glide
-    g.lyCurrentDrawn = cur;
-    cairo_save(cr);
-    cairo_rectangle(cr, area.x, area.y, area.w, area.h);
-    cairo_clip(cr);
-    double y = area.y - g.lyScroll;
-    for (size_t i = 0; i < g.lyrics.size(); i++) {
-        const double h = g.lyHeights[i];
-        if (y + h >= area.y - 4 && y <= area.y + area.h + 4) {
-            const double dist = std::abs(static_cast<int>(i) - cur);
-            const bool now = static_cast<int>(i) == cur;
-            const Rect row{area.x + 8, y, area.w - 16, h};
-            const bool hov = hotIn(row, area, LyricRow, static_cast<int>(i));
-            if (hov && !now) { src(cr, color("on_surface"), 0.06); rrect(cr, row.x, row.y + 2, row.w, row.h - 4, 16); cairo_fill(cr); }
-            const double alpha = now ? 1.0 : std::max(0.28, 0.62 - dist * 0.1);
-            const std::string line = g.lyrics[i].text.empty() ? "♪" : g.lyrics[i].text;
-            text(cr, line, area.x + 24, y + 11, 26, true, now ? color("primary") : color("on_surface"), alpha, wrap, 0, true);
-        }
-        y += h;
-    }
-    cairo_restore(cr);
-}
+#include "lyrics.h"
 
 // ---- a text field (the search, the name of a playlist) -----------------------------------------------------------------------------------------
 void drawField(cairo_t* cr, const Rect& r, int id, const Field& f, int which, const std::string& placeholder, bool clearButton) {
@@ -320,8 +286,7 @@ void drawQueue(cairo_t* cr, const Rect& whole) {
     const Rect area{whole.x, whole.y + 56, whole.w, whole.h - 56};
     if (g.queue.empty() || g.view.empty()) {
         const std::string msg = g.queue.empty() ? i18n::tr("The queue is empty. Open a folder with the button above.") : i18n::tr("No song matches your search");
-        const double tw = textWidth(msg, 16, false);
-        text(cr, msg, area.x + std::max(0.0, (area.w - tw) / 2), area.y + area.h / 2 - 10, 16, false, color("on_surface_variant"), 0.8, area.w, tw < area.w ? 0 : 1);
+        placeholder(cr, area, g.queue.empty() ? "folder-open" : "magnifer", msg);
         return;
     }
     constexpr double rowH = 56, gap = 4;
@@ -398,8 +363,7 @@ void drawPlaylists(cairo_t* cr, const Rect& whole) {
     const Rect area{whole.x, whole.y + 72, whole.w, whole.h - 72};
     if (g.playlists.empty()) {
         const std::string msg = i18n::tr("No playlists yet. Type a name above to save the queue.");
-        const double tw = textWidth(msg, 16, false);
-        text(cr, msg, area.x + std::max(0.0, (area.w - tw) / 2), area.y + area.h / 2 - 30, 16, false, color("on_surface_variant"), 0.8, area.w, tw < area.w ? 0 : 1);
+        placeholder(cr, area, "playlist", msg);
         return;
     }
     constexpr double rowH = 64, gap = 4;
@@ -440,29 +404,135 @@ void drawPlaylists(cairo_t* cr, const Rect& whole) {
     }
 }
 
+// The look of the lyrics as a drop-down like the ones of Settings: a pill with the name and a segment with an arrow; the list opens under it.
+void drawLyricStyleDropdown(cairo_t* cr, const Rect& area) {
+    const std::string name = lyricStyleName(g.saved.lyricStyle);
+    constexpr double h = 36, seg = 40, gap = 2;
+    const double w = textWidth(name, 14, true) + 40;
+    const Rect label{area.x + area.w - 10 - w - gap - seg, area.y + 10, w, h}, arrow{label.x + w + gap, label.y, seg, h};
+    const bool hl = hot(label, BtnLyricStyle), ha = hot(arrow, BtnLyricStyle);
+    const Color bg = color("secondary_container"), fg = color("on_secondary_container");
+    auto segment = [&](const Rect& r, bool hov, double left, double right) {
+        src(cr, hov ? mix(fg, bg, 0.1) : bg);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, r.x + r.w - right, r.y + right, right, -M_PI / 2, 0);
+        cairo_arc(cr, r.x + r.w - right, r.y + r.h - right, right, 0, M_PI / 2);
+        cairo_arc(cr, r.x + left, r.y + r.h - left, left, M_PI / 2, M_PI);
+        cairo_arc(cr, r.x + left, r.y + left, left, M_PI, 1.5 * M_PI);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+    };
+    segment(label, hl, h / 2, 6);
+    segment(arrow, ha, 6, h / 2);
+    text(cr, name, label.x + 20, label.y + (h - textHeight(name, 14, true)) / 2, 14, true, fg);
+    icon(cr, "alt-arrow-down", arrow.x + (seg - 20) / 2, arrow.y + (h - 20) / 2, 20, fg);
+    if (!g.styleMenu) return;
+    constexpr double rowH = 40, pad = 8;
+    double mw = 0;
+    for (int i = 0; i < LyStyleCount; i++) mw = std::max(mw, textWidth(lyricStyleName(i), 14, true));
+    mw += 2 * 16 + 28 + 8;  // padding, the check, a gap
+    const double mh = static_cast<int>(LyStyleCount) * rowH + 2 * pad;
+    const Rect menu{arrow.x + seg - mw, label.y + h + 6, mw, mh};
+    hot(menu, LyStyleMenuBg);
+    src(cr, color("surface_container_high"));
+    rrect(cr, menu.x, menu.y, menu.w, menu.h, 16);
+    cairo_fill(cr);
+    for (int i = 0; i < LyStyleCount; i++) {
+        const Rect r{menu.x + pad, menu.y + pad + i * rowH, menu.w - 2 * pad, rowH};
+        const bool on = i == g.saved.lyricStyle, hov = hot(r, LyStyleItem, i);
+        if (on || hov) { src(cr, on ? color("secondary_container") : color("surface_container_highest")); rrect(cr, r.x, r.y, r.w, r.h, 12); cairo_fill(cr); }
+        if (on) icon(cr, "check-circle", r.x + 10, r.y + (rowH - 20) / 2, 20, color("on_secondary_container"));
+        text(cr, lyricStyleName(i), r.x + 10 + 28, r.y + (rowH - textHeight(lyricStyleName(i), 14, true)) / 2, 14, true, color(on ? "on_secondary_container" : "on_surface"));
+    }
+}
+
 void drawRight(cairo_t* cr, const Rect& card) {
     src(cr, color("surface_container"));
     rrect(cr, card.x, card.y, card.w, card.h, 28);
     cairo_fill(cr);
-    const double tabY = card.y + 16, tabH = 44;
-    // The tabs, in this order: the queue, the lyrics, the playlists (the numbers of g.tab: 0 lyrics, 1 queue, 2 playlists).
+    const Rect area{card.x + 12, card.y + 12, card.w - 24, card.h - 24};
+    if (g.tab == 0) {
+        drawLyrics(cr, area);
+        if (!g.lyrics.empty()) drawLyricStyleDropdown(cr, area);
+    } else if (g.tab == 1) drawQueue(cr, area);
+    else drawPlaylists(cr, area);
+}
+
+// The three tabs sit in the header like the ones of the Tools window: one capsule, the open tab is a filled pill with its name that glides to the tab that is
+// clicked, the others are just their icon. It is centred in the window, between the name and the buttons.
+void drawTabs(cairo_t* cr, double W, double minX, double maxX, double y, double h) {
     const std::string names[3] = {i18n::tr("Lyrics"), i18n::tr("Queue"), i18n::tr("Playlists")};
     const char* icons[3] = {"music-notes", "playlist", "checklist-minimalistic"};
     const int ids[3] = {TabLyrics, TabQueue, TabPlaylists};
-    double x = card.x + 16;
-    for (const int i : {1, 0, 2}) {
-        const double w = textWidth(names[i], 15, true) + 70;
-        pill(cr, {x, tabY, w, tabH}, ids[i], names[i], icons[i], g.tab == i);
-        x += w + 8;
+    const int order[3] = {1, 0, 2};
+    constexpr double pad = 4, padX = 18, gap = 8, ic = 20, btnH = 36;
+    double widths[3], total = 2 * pad, full = 2 * pad;
+    for (int k = 0; k < 3; k++) full += 2 * padX + ic + gap + textWidth(names[order[k]], 15, true);
+    const bool allNames = full <= maxX - minX;  // every tab shows its name when there is room, otherwise only the open one
+    for (int k = 0; k < 3; k++) {
+        const int i = order[k];
+        widths[k] = 2 * padX + ic + (allNames || g.tab == i ? gap + textWidth(names[i], 15, true) : 0);
+        total += widths[k];
     }
-    if (!g.queue.empty() && card.x + card.w - 24 - x > 100) {
-        const std::string n = std::to_string(g.queue.size()) + " " + i18n::tr("songs");
-        text(cr, n, card.x + card.w - 24 - 100, tabY + 14, 13, false, color("on_surface_variant"), 0.9, 100, 2);
+    const double x0 = std::clamp((W - total) / 2, minX, std::max(minX, maxX - total));
+    const double by = y + (h - btnH) / 2;
+    rrect(cr, x0, y, total, h, h / 2);
+    src(cr, color("surface_container_high"));
+    cairo_fill(cr);
+    double xs[3], x = x0 + pad;
+    for (int k = 0; k < 3; k++) { xs[k] = x; x += widths[k]; }
+    int on = 0;
+    for (int k = 0; k < 3; k++) if (order[k] == g.tab) on = k;
+    if (g.tabHw <= 0) { g.tabHx = xs[on]; g.tabHw = widths[on]; }
+    g.tabBusy = std::abs(g.tabHx - xs[on]) > 0.4 || std::abs(g.tabHw - widths[on]) > 0.4;
+    g.tabHx += (xs[on] - g.tabHx) * 0.3;
+    g.tabHw += (widths[on] - g.tabHw) * 0.3;
+    if (!g.tabBusy) { g.tabHx = xs[on]; g.tabHw = widths[on]; }
+    rrect(cr, g.tabHx, by, g.tabHw, btnH, btnH / 2);
+    src(cr, color("primary"));
+    cairo_fill(cr);
+    for (int k = 0; k < 3; k++) {
+        const int i = order[k];
+        const Rect r{xs[k], by, widths[k], btnH};
+        const bool open = g.tab == i, hov = hot(r, ids[i]);
+        if (hov && !open) { rrect(cr, r.x, r.y, r.w, r.h, btnH / 2); src(cr, color("surface_container_highest")); cairo_fill(cr); }
+        const double over = std::clamp(1 - std::abs(r.x + r.w / 2 - (g.tabHx + g.tabHw / 2)) / (r.w / 2), 0.0, 1.0);
+        const Color c = mix(color("on_primary"), color(hov ? "on_surface" : "on_surface_variant"), over);
+        icon(cr, icons[i], r.x + padX, r.y + (btnH - ic) / 2, static_cast<int>(ic), c);
+        if (allNames || open) text(cr, names[i], r.x + padX + ic + gap, r.y + (btnH - textHeight(names[i], 15, true)) / 2, 15, true, c);
     }
-    const Rect area{card.x + 12, tabY + tabH + 12, card.w - 24, card.h - (tabH + 16 + 12 + 12)};
-    if (g.tab == 0) drawLyrics(cr, area);
-    else if (g.tab == 1) drawQueue(cr, area);
-    else drawPlaylists(cr, area);
+}
+
+// The menu of the cover: a grid of the shapes, the one in use marked. It opens where the right click was.
+void drawShapeMenu(cairo_t* cr, int W, int H) {
+    constexpr int cols = 5;
+    constexpr double tile = 52, gap = 8, pad = 12;
+    const int rows = (kCoverShapeCount + cols - 1) / cols;
+    const double w = cols * tile + (cols - 1) * gap + 2 * pad, h = rows * tile + (rows - 1) * gap + 2 * pad;
+    const double x = std::clamp(g.shapeMenuX, 8.0, W - w - 8.0), y = std::clamp(g.shapeMenuY, 8.0, H - h - 8.0);
+    const double t = std::clamp(std::chrono::duration<double>(Clock::now() - g.shapeMenuOpened).count() / 0.12, 0.0, 1.0);
+    g.shapeMenuBusy = t < 1;
+    cairo_save(cr);
+    cairo_translate(cr, x, y);
+    const double sc = 0.9 + 0.1 * morphEase(t);  // the menu pops with a little bounce
+    cairo_scale(cr, sc, sc);
+    cairo_translate(cr, -x, -y);
+    cairo_push_group(cr);
+    hot({x, y, w, h}, ShapeMenuBg);
+    src(cr, color("surface_container_high"));
+    rrect(cr, x, y, w, h, 24);
+    cairo_fill(cr);
+    for (int i = 0; i < kCoverShapeCount; i++) {
+        const Rect r{x + pad + (i % cols) * (tile + gap), y + pad + (i / cols) * (tile + gap), tile, tile};
+        const bool on = g.saved.coverShape == kCoverShapes[i], hov = hot(r, ShapeTile, i);
+        if (on || hov) { src(cr, on ? color("secondary_container") : color("surface_container_highest")); rrect(cr, r.x, r.y, r.w, r.h, 16); cairo_fill(cr); }
+        shapePath(cr, kCoverShapes[i], r.x + 8, r.y + 8, tile - 16);
+        src(cr, on ? color("primary") : color("on_surface_variant"), on ? 1.0 : 0.85);
+        cairo_fill(cr);
+    }
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, t);
+    cairo_restore(cr);
 }
 
 void drawWindow(cairo_t* cr, int W, int H) {
@@ -488,7 +558,9 @@ void drawWindow(cairo_t* cr, int W, int H) {
         cairo_fill(cr);
         icon(cr, ic, r.x + 11, r.y + 11, 22, color(id == BtnClose && hov ? "on_error_container" : "on_surface"));
     }
+    drawTabs(cr, W, kEdge + logo + 14 + 110, open.x - 16, headY, headBtn);
     const double bottom = H - kEdge;
     drawNowPlaying(cr, {kEdge, kTop, kLeftW, bottom - kTop});
     drawRight(cr, {kEdge + kLeftW + kGap, kTop, W - 2 * kEdge - kLeftW - kGap, bottom - kTop});
+    if (g.shapeMenu) drawShapeMenu(cr, W, H);
 }

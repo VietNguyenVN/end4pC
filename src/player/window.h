@@ -115,8 +115,44 @@ void applyVolume(double frac) {
     g.saved.volume = g.engine->volume();
     g.dirty = true;
 }
+void closeShapeMenu() { g.shapeMenu = false; g.dirty = true; }
+void pickCoverShape(int i) {
+    if (i < 0 || i >= kCoverShapeCount) return;
+    if (g.saved.coverShape != kCoverShapes[i]) {
+        g.morphFrom = g.saved.coverShape;
+        g.saved.coverShape = kCoverShapes[i];
+        g.morphStart = Clock::now();
+        g.morphing = true;
+        saveSaved(g.saved);
+    }
+    closeShapeMenu();
+}
+// A right click on the cover opens the menu of its shape (anywhere else it closes the menu).
+void onRightClick() {
+    setHover();
+    g.styleMenu = false;
+    if (g.coverRect.contains(g.px, g.py) && !g.shapeMenu) {
+        g.shapeMenu = true;
+        g.shapeMenuX = g.px;
+        g.shapeMenuY = g.py;
+        g.shapeMenuOpened = Clock::now();
+        g.dirty = true;
+    } else if (g.shapeMenu) closeShapeMenu();
+}
 void onClick() {
     setHover();
+    if (g.styleMenu) {  // the drop-down of the look of the lyrics: a click on an item picks it, anywhere else closes it
+        const int item = g.hoverId == LyStyleItem ? g.hoverArg : -1;
+        const bool keep = g.hoverId == LyStyleMenuBg;
+        if (item >= 0 && item < LyStyleCount) { g.saved.lyricStyle = item; g.lyHeights.clear(); g.lyPillH = 0; saveSaved(g.saved); }
+        if (!keep) { g.styleMenu = false; g.dirty = true; }
+        return;
+    }
+    if (g.shapeMenu) {
+        if (g.hoverId == ShapeTile) pickCoverShape(g.hoverArg);
+        else if (g.hoverId != ShapeMenuBg) closeShapeMenu();
+        return;
+    }
     if (g.hoverId != SearchField && g.hoverId != NameField && g.hoverId != SearchClear && g.focus != 0) { g.focus = 0; g.dirty = true; }
     switch (g.hoverId) {
         case SearchField: g.focus = 1; g.search.cur = g.search.s.size(); g.dirty = true; break;
@@ -132,6 +168,7 @@ void onClick() {
             break;
         case BtnClose: g.running = false; break;
         case BtnOpen: chooseFolder(); break;
+        case BtnLyricStyle: g.styleMenu = true; g.dirty = true; break;
         case TabLyrics: g.tab = 0; g.dirty = true; break;
         case TabQueue: g.tab = 1; g.queueToCurrent = true; g.dirty = true; break;
         case BtnShuffle: g.saved.shuffle = !g.saved.shuffle; g.nextIndex = pickNext(); saveSaved(g.saved); g.dirty = true; break;
@@ -234,6 +271,8 @@ bool fieldKey(uint32_t key, xkb_keysym_t sym, bool ctrl) {
 }
 
 bool handleKey(uint32_t key) {
+    if (g.styleMenu) { g.styleMenu = false; g.dirty = true; return false; }
+    if (g.shapeMenu) { closeShapeMenu(); return false; }  // any key closes the menu of the shape
     if (!g.xkbState) return false;
     const xkb_keysym_t sym = xkb_state_key_get_one_sym(g.xkbState, key + 8);
     const bool ctrl = xkb_state_mod_name_is_active(g.xkbState, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
@@ -285,6 +324,7 @@ void onPEnter(void*, wl_pointer*, uint32_t serial, wl_surface*, wl_fixed_t x, wl
 void onPLeave(void*, wl_pointer*, uint32_t, wl_surface*) { g.inside = false; setHover(); }
 void onPMotion(void*, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y) { g.px = wl_fixed_to_double(x); g.py = wl_fixed_to_double(y); onMotion(); }
 void onPButton(void*, wl_pointer*, uint32_t, uint32_t, uint32_t button, uint32_t state) {
+    if (button == 0x111) { if (state == WL_POINTER_BUTTON_STATE_PRESSED) onRightClick(); return; }
     if (button != 0x110) return;
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) onClick(); else onRelease();
 }
@@ -373,8 +413,11 @@ void tick() {
         g.waveDirty = true;
         if (static_cast<int>(pos) != g.timeDrawn) g.dirty = true;  // the time label shows another second
         if (g.tab == 0 && !g.lyrics.empty() && currentLyric(pos) != g.lyCurrentDrawn) g.dirty = true;  // another line is the current one
+        if (g.tab == 0 && !g.lyrics.empty() && (g.saved.lyricStyle == LyKaraoke || g.saved.lyricStyle == LyTwoLines || g.saved.lyricStyle == LyPill)) g.dirty = true;  // the fill, the bar and the cookie move all the time
     }
     if (playing && wave) { g.waveDirty = true; g.lastWave = now; }  // the wave moves while it plays
+    if (g.lyPending && g.tab == 0) { g.lyPending = false; requestLyrics(g.lyTitle, g.lyArtist, g.lyDuration); g.dirty = true; }  // the lyrics tab is open: now they are asked for
+    if (g.tabBusy || g.morphing || g.shapeMenuBusy) g.dirty = true;
     if (g.lyBusy && g.tab == 0) g.dirty = true;                       // the lyrics are gliding
     if (g.engine->takeEnded()) {
         if (g.saved.repeat == 2 && g.current >= 0) playIndex(g.current, false);
@@ -386,6 +429,7 @@ void tick() {
         g.lyrics = g_lyrics.lines;
         g.lyricsStatus = g_lyrics.status;
         g.lyHeights.clear();
+        g.lyPillH = 0;
         g.dirty = true;
     }
     if (g.repeatKey && now >= g.repeatAt) {
@@ -404,7 +448,7 @@ void tick() {
 
 int pollTimeoutBase() {
     int t = g.engine && g.engine->state() == player::State::Playing ? 33 : 250;
-    if (g.queueBand.busy() || g.plBand.busy() || g.lyBusy) t = 16;
+    if (g.queueBand.busy() || g.plBand.busy() || (g.lyBusy && g.tab == 0) || g.tabBusy || g.morphing || g.shapeMenuBusy) t = 16;
     else if (g.focus != 0) t = std::min(t, 120);
     return t;
 }
