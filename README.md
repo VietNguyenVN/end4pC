@@ -25,7 +25,7 @@ No Qt, no QML, no GTK widgets: just `cairo` + `pango` in one small process.
 
 ## 🎬 Showcase
 
-A showcase of the shell, made by a member of the community (click the picture to watch it on YouTube):
+A showcase of the shell by [Geminiafk](https://github.com/Geminiafk) (click the picture to watch it on YouTube):
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=oX4zNNE_gWA">
