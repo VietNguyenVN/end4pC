@@ -11,7 +11,7 @@ No Qt, no QML, no GTK widgets: just `cairo` + `pango` in one small process.
 ![sway](https://img.shields.io/badge/SwayFX-supported-7aa2f7?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-meson%20%2B%20ninja-f7768e?style=flat-square)
 ![License](https://img.shields.io/badge/license-GPL--3.0-bb9af7?style=flat-square)
-![Status](https://img.shields.io/badge/status-pre--alpha1-e0af68?style=flat-square)
+![Status](https://img.shields.io/badge/status-pre--alpha3-e0af68?style=flat-square)
 
 [Install](docs/install.md) · [Features](docs/features.md) · [CLI reference](docs/commands.md) · [Keybinds](docs/keybinds.md) · [Configuration](docs/configuration.md) · [Languages](docs/languages.md) · [Troubleshooting](docs/troubleshooting.md)
 
@@ -22,6 +22,16 @@ No Qt, no QML, no GTK widgets: just `cairo` + `pango` in one small process.
 <img src="screenshots/1.png" alt="end4pC on Hyprland: bar, media player, weather, calendar and resources" width="100%">
 
 </div>
+
+## 🎬 Showcase
+
+A showcase of the shell, made by a member of the community (click the picture to watch it on YouTube):
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=oX4zNNE_gWA">
+    <img src="https://img.youtube.com/vi/oX4zNNE_gWA/maxresdefault.jpg" alt="end4pC showcase on YouTube" width="85%">
+  </a>
+</p>
 
 ---
 
