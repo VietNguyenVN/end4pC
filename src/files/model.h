@@ -157,6 +157,7 @@ Place makePlace(const std::string& path) {
     const std::string name = fs::path(path).filename().string();
     return {name.empty() ? path : name, path, "folder", -1};
 }
+std::string lastDirFile() { return dataDir() + "/fil3s-lastdir.txt"; }
 std::string placesFile() { return dataDir() + "/fil3s-places.txt"; }
 std::vector<std::string> defaultPlacePaths() {
     std::vector<std::string> out;

@@ -600,6 +600,8 @@ void openViewMenu(bool sortMenu, bool styleMenu = false) {
     g.subPending = -2;
     g.menuX = g.px;
     g.menuY = g.py;
+    for (const Hit& h : g.hits)  // dropped under the toolbar button, never over it
+        if (h.id == g.hoverId && h.arg == 0) { g.menuX = h.r.x; g.menuY = h.r.y + h.r.h + 6; break; }
     g.dirty = true;
 }
 
@@ -1652,6 +1654,12 @@ int run(int argc, char** argv) {
     g.drives = driveList();
 
     std::string first = homeDir();
+    {
+        std::string last = readFile(lastDirFile());
+        while (!last.empty() && (last.back() == '\n' || last.back() == '\r')) last.pop_back();
+        std::error_code ec;
+        if (!last.empty() && fs::is_directory(last, ec)) first = last;
+    }
     if (argc > 1) {
         std::error_code ec;
         const fs::path given = fs::weakly_canonical(argv[1], ec);
@@ -1688,6 +1696,11 @@ int run(int argc, char** argv) {
         if (g.dndReadFd >= 0 && (fds[4].revents & (POLLIN | POLLHUP | POLLERR))) dndReadReady();
         tick();
         if (g.dirty) render();
+    }
+    if (!inTrash() && !pane().cwd.empty()) {
+        std::error_code ec;
+        fs::create_directories(dataDir(), ec);
+        std::ofstream(lastDirFile(), std::ios::trunc) << pane().cwd << '\n';
     }
     teardown();
     g_object_unref(g_measure);
