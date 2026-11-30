@@ -442,7 +442,7 @@ int main(int argc, char** argv) {
     int wmFd = wmEventSocket();  // -1 when the compositor has no event socket (Hyprland's socket2, niri's event stream)
     kbdRead(app);
     awinRead(app);
-    std::string wmPending;
+    std::string wmPending, hyprActiveWindow;
 
     int audioFd = startAudioWatcher();
     readVolume(app);
@@ -1071,7 +1071,7 @@ int main(int argc, char** argv) {
             if (cfgTouched && loadConfig(app)) applyConfig(app);
         }
         if (fds[3].revents & POLLIN) handleClient(app, ipcFd);
-        if (fds[4].revents & (POLLIN | POLLHUP) && !readWmEvents(app, wmFd, wmPending)) {
+        if (fds[4].revents & (POLLIN | POLLHUP) && !readWmEvents(app, wmFd, wmPending, hyprActiveWindow)) {
             close(wmFd);
             wmFd = -1;
             fds[4].fd = -1;

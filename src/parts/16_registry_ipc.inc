@@ -743,7 +743,7 @@ int wmEventSocket() {
     return wmKind() == Wm::Niri ? niriEventSocket() : hyprEventSocket();
 }
 
-bool readWmEvents(App& app, int fd, std::string& pending) {
+bool readWmEvents(App& app, int fd, std::string& pending, std::string& hyprActiveWindow) {
     char buf[1024];
     ssize_t n = read(fd, buf, sizeof buf);
     if (n == 0) return false;
@@ -755,13 +755,13 @@ bool readWmEvents(App& app, int fd, std::string& pending) {
     while ((nl = pending.find('\n')) != std::string::npos) {
         std::string line = pending.substr(0, nl);
         pending.erase(0, nl + 1);
-        wmClassifyEvent(line, ev);
+        wmClassifyEvent(line, ev, hyprActiveWindow);
     }
     if (ev.workspace > 0 && ev.workspace != app.workspace) { app.workspace = ev.workspace; changed = true; }
     if (ev.workspace > 0 || ev.monitors || ev.occupied)
         changed = refreshMonitorWorkspaces(app) || changed;
     if (app.ov.surface && changed) ovWorkspaceChanged(app);
-    if (app.ov.surface && (ev.occupied || ev.window)) ovSoon(app);
+    if (app.ov.surface && (ev.occupied || ev.window || ev.title)) ovSoon(app);
     if (ev.covered && app.dv.surface) deskVizCheckCovered(app);
     if (ev.covered) videoPauseSync(app, true);
     if (ev.reread) {
@@ -784,7 +784,7 @@ bool readWmEvents(App& app, int fd, std::string& pending) {
     }
     if (app.cfg.dock && app.cfg.dockAutoHide == 2 && (changed || ev.workspace > 0)) dockSmartUpdate(app);
     if (!ev.occupied && ev.focus && app.cfg.workspaceApps && refreshWsApps(app)) changed = true;
-    if (ev.window && inBarLayout(app, "activewindow") && awinRead(app)) changed = true;
+    if ((ev.window || ev.title) && inBarLayout(app, "activewindow") && awinRead(app)) changed = true;
     if (ev.keyboard && kbdRead(app)) {
         oskSync(app);
         changed = true;
