@@ -2485,7 +2485,8 @@ double wsTotalW(const App& app, const Bar& bar) {
 constexpr double kSpecialWsGap = 5, kSpecialWsHeight = 26, kSpecialWsPadding = 8, kSpecialWsMaxLabel = 102;
 constexpr double kSpecialWsInitialWidth = 20, kSpecialWsInitialHeight = 20, kSpecialWsSideGap = 9;
 const std::string* wsSpecialName(const Bar& bar) {
-    if (bar.app->cfg.specialWorkspaceIndicator != "focus") return nullptr;
+    const auto& mode = bar.app->cfg.specialWorkspaceIndicator;
+    if (mode != "focus" && mode != "overlay") return nullptr;
     return bar.app->monitorWorkspaces.focusedSpecial(bar.connector);
 }
 PangoLayout* wsSpecialLayout(PangoContext* context) {
@@ -2538,8 +2539,10 @@ WsPlacement wsPlacement(const Bar& bar, double regular, bool vertical) {
     placement.overlay = (main - full) / 2;
     placement.total = main;
     placement.showOverlay = name != nullptr;
+    if (app.cfg.specialWorkspaceIndicator == "overlay") return placement;
+
     const size_t open = app.monitorWorkspaces.special.size();
-    placement.showCompact = open > 0 && (!name || open > 1);
+    placement.showCompact = open > 0;
     placement.showClosed = app.closedSpecial > 0;
     const bool before = app.cfg.specialWorkspacePlacement == "before";
     auto addBadge = [&](double& offset, size_t count) {

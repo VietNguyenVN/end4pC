@@ -443,7 +443,7 @@ Config sanitized(Config c) {
     }
     if (!validLyricsProvider(c.lyricsProvider)) c.lyricsProvider = "auto";
     if (c.weatherUnit != "celsius" && c.weatherUnit != "fahrenheit") c.weatherUnit = "celsius";
-    if (c.specialWorkspaceIndicator != "compact" && c.specialWorkspaceIndicator != "off") c.specialWorkspaceIndicator = "focus";
+    if (c.specialWorkspaceIndicator != "overlay" && c.specialWorkspaceIndicator != "compact" && c.specialWorkspaceIndicator != "off") c.specialWorkspaceIndicator = "focus";
     if (c.specialWorkspacePlacement != "before") c.specialWorkspacePlacement = "after";
     if (!validWidgetStyle("workspaces", c.workspaceStyle)) c.workspaceStyle = "icons";
     if (c.colorMode != "dark" && c.colorMode != "light") c.colorMode = "dark";
@@ -1359,7 +1359,7 @@ std::string setConfig(App& app, const std::string& key, const std::string& value
         if (value != "panel" && value != "float" && value != "island" && value != "hug" && value != "notch" && value != "split") return "value must be panel, float, island, hug, notch or split";
         next.barStyle = value;
     } else if (key == "specialWorkspaceIndicator") {
-        if (value != "focus" && value != "compact" && value != "off") return "value must be focus, compact or off";
+        if (value != "focus" && value != "overlay" && value != "compact" && value != "off") return "value must be focus, overlay, compact or off";
         next.specialWorkspaceIndicator = value;
     } else if (key == "specialWorkspacePlacement") {
         if (value != "before" && value != "after") return "value must be before or after";
