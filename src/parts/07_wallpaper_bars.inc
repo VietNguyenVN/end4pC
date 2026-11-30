@@ -273,7 +273,10 @@ void attachBarScale(App& app, hidpi::SurfaceScale& s, wl_surface* surface) {
     hidpi::attach(s, surface, app.viewporter, app.fscaleMgr, [&app] { app.scaleChanged = true; });
 }
 
+void closeIslandCard(App& app, bool redraw = true);
+
 void destroyBar(Bar& bar) {
+    if (bar.app->ic.bar == &bar) closeIslandCard(*bar.app, false);
     for (auto& st : bar.strips) destroyStrip(st);
     for (auto& st : bar.rounds) destroyStrip(st);
     for (auto& st : bar.corners) destroyStrip(st);
@@ -624,6 +627,7 @@ void createBarShadow(Bar& bar, bool side, bool atBottom) {
 
 void applyFrame(Bar& bar) {
     App& app = *bar.app;
+    if (app.ic.bar == &bar) closeIslandCard(app, false);
     const int f = app.cfg.frame;
     constexpr uint32_t T = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, B = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
                        L = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, R = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
