@@ -256,12 +256,26 @@ const std::string& selectorWallpaper(const App& app) {
     return app.sel.wallpaperTarget.empty() ? app.wallpaper : wallpaperForOutput(app, app.sel.wallpaperTarget);
 }
 
+bool defaultPreviewHasOverrides(const App& app) {
+    return app.cfg.perMonitorWallpapers && app.sel.wallpaperTarget.empty() &&
+        std::any_of(app.outputs.begin(), app.outputs.end(), [&](const auto& output) {
+            const auto override = app.monitorWallpapers.find(output->connector);
+            std::error_code error;
+            return override != app.monitorWallpapers.end() && std::filesystem::is_regular_file(override->second, error);
+        });
+}
+
+void clearSelectorHero(Selector& sel) {
+    if (sel.hero) cairo_surface_destroy(sel.hero);
+    if (sel.heroBlur) cairo_surface_destroy(sel.heroBlur);
+    sel.hero = sel.heroBlur = nullptr;
+}
+
 cairo_surface_t* heroFor(App& app) {
     Selector& sel = app.sel;
     const auto& wallpaper = selectorWallpaper(app);
     if (sel.heroPath != wallpaper) {
-        if (sel.hero) cairo_surface_destroy(sel.hero);
-        sel.hero = nullptr;
+        clearSelectorHero(sel);
         sel.heroPath = wallpaper;
         sel.heroW = sel.heroH = 0;
         if (!sel.heroPath.empty()) gdk_pixbuf_get_file_info(sel.heroPath.c_str(), &sel.heroW, &sel.heroH);
@@ -279,6 +293,29 @@ cairo_surface_t* heroFor(App& app) {
         }
     }
     return sel.hero;
+}
+
+cairo_surface_t* blurredSelectorHero(Selector& sel, cairo_surface_t* hero) {
+    if (sel.heroBlur) return sel.heroBlur;
+    if (!hero) return nullptr;
+    const int w = cairo_image_surface_get_width(hero), h = cairo_image_surface_get_height(hero);
+    const double scale = std::min(1.0, 192.0 / std::max(w, h));
+    const int sw = std::max(1, static_cast<int>(w * scale)), sh = std::max(1, static_cast<int>(h * scale));
+    cairo_surface_t* blurred = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sw, sh);
+    if (cairo_surface_status(blurred) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(blurred);
+        return nullptr;
+    }
+    cairo_t* cr = mkcr(blurred);
+    cairo_scale(cr, double(sw) / w, double(sh) / h);
+    cairo_set_source_surface(cr, hero, 0, 0);
+    cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    boxBlurArgb32(blurred, 3, 3);
+    sel.heroBlur = blurred;
+    return blurred;
 }
 
 std::string wpListFile(const char* name) { return stateDir() + "/" + name; }
@@ -922,6 +959,7 @@ void drawSelector(App& app) {
 
     {
         const Rect& h = G.hero;
+        const bool hasOverrides = defaultPreviewHasOverrides(app);
         // The layers (base, picture, shade) go into a group and the rounded shape cuts it once: clipping every layer to the curve
         // blended each one separately at the edge pixels, and the unshaded picture showed through as a fringe of light dots.
         cairo_save(cr);
@@ -931,7 +969,8 @@ void drawSelector(App& app) {
         setSource(cr, app.color("surface_container_highest"));
         cairo_paint(cr);
         cairo_surface_t* big = heroFor(app);
-        if (!big) {
+        if (hasOverrides) big = blurredSelectorHero(sel, big);
+        else if (!big) {
             const auto it = sel.thumbs.find(wallpaper);
             big = it != sel.thumbs.end() ? it->second : nullptr;
         }
@@ -949,19 +988,25 @@ void drawSelector(App& app) {
         cairo_restore(cr);
 
         const double tx = h.x + 28;
-        roundedRect(cr, tx, h.y + 26, 112, 28, 14);
+        const std::string badge = hasOverrides ? "Default wallpaper" : "Now using";
+        const double badgeW = hasOverrides ? textW(badge, "Sans Bold 9").first + 40 : 112;
+        roundedRect(cr, tx, h.y + 26, badgeW, 28, 14);
         setSource(cr, white, 0.16);
         cairo_fill(cr);
         cairo_arc(cr, tx + 16, h.y + 40, 4, 0, 2 * M_PI);
         setSource(cr, app.color("primary"));
         cairo_fill(cr);
-        text("Now using", "Sans Bold 9", tx + 28, h.y + 32, white, 0.95);
+        text(badge, "Sans Bold 9", tx + 28, h.y + 32, white, 0.95);
         const std::string title = wallpaper.empty() ? "No wallpaper" : baseName(wallpaper, true);
         text(title, "Sans Bold 26", tx, h.y + 72, white, 1.0, h.w - 56);
         std::string detail;
         if (sel.heroW > 0) detail = std::to_string(sel.heroW) + " × " + std::to_string(sel.heroH);
         if (!wallpaper.empty()) detail += (detail.empty() ? "" : "  ·  ") + baseName(dirName(wallpaper), false);
         text(detail, "Sans 10", tx, h.y + 112, white, 0.78, h.w - 56);
+        if (hasOverrides) {
+            text("Some connected monitors use their own wallpaper.", "Sans Bold 11", tx, h.y + 145, white, 1, h.w - 56);
+            text("Changing the default keeps those assignments.", "Sans 10", tx, h.y + 168, white, 0.9, h.w - 56);
+        }
 
         if (!sel.onlineProvider.empty()) {
             auto chip = [&](const Rect& r, const std::string& label, bool on, bool hot) {
@@ -1412,10 +1457,9 @@ void closeSelector(App& app) {
     wl_surface_destroy(sel.surface);
     for (auto& [path, surf] : sel.thumbs)
         if (surf) cairo_surface_destroy(surf);
-    if (sel.hero) cairo_surface_destroy(sel.hero);
+    clearSelectorHero(sel);
     if (sel.animPicture) cairo_surface_destroy(sel.animPicture);
     sel.animPicture = nullptr;
-    sel.hero = nullptr;
     sel.heroPath.clear();
     sel.surface = nullptr;
     sel.layer = nullptr;

@@ -881,6 +881,7 @@ struct Selector {
     textsel::Drag qDragInfo;
     std::vector<std::string> favs, recents;
     cairo_surface_t* hero = nullptr;
+    cairo_surface_t* heroBlur = nullptr;
     std::string heroPath;
     int heroW = 0, heroH = 0;
     std::string onlineProvider;

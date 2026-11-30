@@ -302,7 +302,7 @@ void destroyBar(Bar& bar) {
 // (niri does not draw a backdrop surface whose buffer scale differs from 1).
 constexpr int kBackdropScale = 8, kBackdropBlurRadius = 4, kBackdropBlurPasses = 3;
 
-void backdropBoxBlur(cairo_surface_t* s, int radius, int passes) {
+void boxBlurArgb32(cairo_surface_t* s, int radius, int passes) {
     cairo_surface_flush(s);
     const int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s), stride = cairo_image_surface_get_stride(s);
     auto* px = cairo_image_surface_get_data(s);
@@ -365,7 +365,7 @@ void backdropSetPicture(Bar& bar, cairo_surface_t* full) {
     cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
     cairo_paint(cr);
     cairo_destroy(cr);
-    backdropBoxBlur(small, kBackdropBlurRadius, kBackdropBlurPasses);
+    boxBlurArgb32(small, kBackdropBlurRadius, kBackdropBlurPasses);
     if (bar.bdPic) cairo_surface_destroy(bar.bdPic);
     bar.bdPic = small;
     drawBackdrop(bar, *bar.app);
