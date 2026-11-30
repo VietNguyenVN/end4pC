@@ -498,7 +498,7 @@ struct Config {
     int widgetGrid = 0;  // desktop widgets land on multiples of this many pixels (0: no grid)
     // the desktop visualizer (14z_desk_viz.inc)
     std::string deskVizStyle = "bars", deskVizPos = "bottom", deskVizColor = "gradient";
-    int deskVizSize = 220, deskVizBars = 48;
+    int deskVizSize = 220, deskVizBars = 48, visualizerFps = 60;
     // the text widget of the desktop (14zb_text_widget.inc)
     std::string customTextFontName, customTextFont = "Display", customTextColor = "on_surface", customTextAlign = "center";
     int customTextFit = 1, customTextSize = 56, customTextBold = 0, customTextItalic = 0, customTextShadow = 1;
@@ -1835,6 +1835,7 @@ struct App {
     struct KbdLayout { std::string code, name; };
     struct { std::string cls, title; cairo_surface_t* icon = nullptr; std::string iconFor; int barW = 0, titleW = 0, clsW = 0, m3W = 0; } awin;
     struct { std::vector<KbdLayout> list; std::vector<std::string> variants; int active = 0; std::string device; int barW = 0, codeW = 0, m3W = 0; } kbd;
+    int cavaFps = 0;
     std::vector<double> vizShown;
     std::chrono::steady_clock::time_point vizNext{};
     int workspace = 1;  // fed by Hyprland socket2

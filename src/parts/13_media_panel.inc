@@ -269,12 +269,36 @@ double mediaPositionNow(const MediaPanel& M) {
     return M.length > 0 ? std::clamp(pos, 0.0, M.length) : pos;
 }
 
+// Feed Cava the shipped config with only the frame rate changed.
+int cavaLowRateConfig(const std::string& path) {
+    std::ifstream file(path);
+    std::string config{std::istreambuf_iterator<char>(file), {}};
+    constexpr std::string_view frameRate = "\nframerate = 60";
+    const auto pos = config.find(frameRate);
+    if (pos == std::string::npos) return -1;
+    config.replace(pos, frameRate.size(), "\nframerate = 30");
+    const int fd = memfd_create("end4pC-cava-config", MFD_CLOEXEC);
+    if (fd < 0) return -1;
+    if (write(fd, config.data(), config.size()) != static_cast<ssize_t>(config.size()) || lseek(fd, 0, SEEK_SET) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+void killCava(App& app);
+
 void startCava(App& app) {
     MediaPanel& M = app.media;
-    if (M.cavaPid > 0) return;
+    if (M.cavaPid > 0) {
+        if (app.cavaFps == app.cfg.visualizerFps) return;
+        killCava(app);
+    }
     int p[2];
     if (pipe2(p, O_CLOEXEC | O_NONBLOCK) < 0) return;
     const std::string config = assetsDir() + "/../scripts/cava/raw_output_config.txt";
+    const int configFd = app.cfg.visualizerFps == 30 ? cavaLowRateConfig(config) : -1;
+    const std::string lowRatePath = configFd >= 0 ? "/proc/self/fd/" + std::to_string(configFd) : "";
     const pid_t pid = fork();
     if (pid == 0) {
         childSignalReset();
@@ -282,12 +306,15 @@ void startCava(App& app) {
         dup2(p[1], STDOUT_FILENO);
         int nul = open("/dev/null", O_RDWR);
         dup2(nul, STDERR_FILENO);
-        execlp("cava", "cava", "-p", config.c_str(), nullptr);
+        const bool useLowRate = configFd >= 0 && fcntl(configFd, F_SETFD, 0) == 0;
+        execlp("cava", "cava", "-p", useLowRate ? lowRatePath.c_str() : config.c_str(), nullptr);
         _exit(127);
     }
+    if (configFd >= 0) close(configFd);
     close(p[1]);
     if (pid < 0) { close(p[0]); return; }
     M.cavaPid = pid;
+    app.cavaFps = app.cfg.visualizerFps;
     M.cavaFd = p[0];
     M.cavaBuf.clear();
 }
@@ -310,8 +337,9 @@ void stopCava(App& app) {
 }
 
 void syncCava(App& app) {
-    if (vizWanted(app)) { startCava(app); return; }
-    if (!(app.media.open() && app.media.status == "Playing")) { killCava(app); app.vizShown.clear(); }
+    if (vizWanted(app) || (app.media.open() && app.media.status == "Playing")) { startCava(app); return; }
+    killCava(app);
+    app.vizShown.clear();
 }
 
 void wavyLine(cairo_t* cr, double x0, double x1, double cy, double lineWidth, double amplitudeMul, double freq, double fullLength, double phase) {
@@ -1246,7 +1274,7 @@ void vizFrame(App& app, std::chrono::steady_clock::time_point now) {
         return;
     }
     deskVizFrame(app, now);
-    if (!barVizWanted(app) || now < app.vizNext) return;
+    if (!barVizWanted(app) || (app.cavaFps != 30 && now < app.vizNext)) return;
     app.vizNext = now + std::chrono::milliseconds(33);
     const auto& pts = app.media.points;
     app.vizShown.resize(kVizBars, 0.0);
