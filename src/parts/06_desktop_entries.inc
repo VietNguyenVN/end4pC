@@ -2196,11 +2196,12 @@ void drawSide(Bar& bar) {
         } else if (it.id >= kHitStatus && it.id < kHitStatus + 4) {
             const int k = it.id - kHitStatus;
             const double t = app.statusT[k], p = 1 - std::pow(1 - t, 3);
-            const char* icons[4] = {"stop_circle", "volume_off", "link_broken", "battery-low"};
-            std::string lowIcon = icons[k];
-            if (k == 3 && !(app.batPresent && !app.batCharging && app.batPct <= app.cfg.batteryLow))
-                if (const App::Periph* d = lowPeripheral(app)) lowIcon = d->kind == "keyboard" ? "keyboard" : d->kind == "headset" || d->kind == "headphones" ? "headphones-round" : d->kind == "mouse" ? "mouse" : "battery-low";
-            Color ink = app.color(k == 0 || k == 3 ? "error" : k == 1 ? "outline" : "on_surface_variant");
+            const char* icons[3] = {"stop_circle", "volume_off", "link_broken"};
+            const App::Periph* dev = k == 3 && !app.batPresent ? lowPeripheral(app) : nullptr;
+            const bool low = k == 3 && (dev || (!app.batCharging && app.batPct <= app.cfg.batteryLow));
+            const std::string icon = k == 3 ? batteryIconName(app) : icons[k];
+            Color ink = app.color(k == 3 ? (low ? "error" : app.batCharging ? "primary" : "on_surface")
+                                         : k == 0 ? "error" : k == 1 ? "outline" : "on_surface_variant");
             cairo_push_group(cr);
             const double dy = (1 - p) * 14;
             const std::string batStyle = k == 3 ? paintStyle(app, "battery") : "plain";
@@ -2208,24 +2209,24 @@ void drawSide(Bar& bar) {
                 roundedRect(cr, r.x, r.y + dy, r.w, r.h, r.h / 2);
                 setSource(cr, app.color("secondary_container"));
                 cairo_fill(cr);
-            } else if (k == 3 && batStyle == "badge") {
+                if (!low && !app.batCharging) ink = app.color("on_secondary_container");
+            } else if (k == 3 && batStyle == "badge" && low) {
                 roundedRect(cr, r.x, r.y + dy, r.w, r.h, 16);
                 setSource(cr, app.color(hot ? "error_container" : "error"));
                 cairo_fill(cr);
                 ink = app.color(hot ? "on_error_container" : "on_error");
             } else if (k == 3 && genericFrame(batStyle)) {
                 const Color framed = styleFrame(cr, app, batStyle, r.x, r.y + dy, r.w, r.h, hot, true);
-                if (batStyle == "badge" || batStyle == "tonal") ink = framed;
+                if (!low && !app.batCharging) ink = framed;
             } else if (hot) {
                 roundedRect(cr, r.x, r.y + dy, r.w, r.h, 14);
                 setSource(cr, app.color("surface_container_high"));
                 cairo_fill(cr);
             }
             if (k == 3 && app.cfg.batteryPercent) {
-                const App::Periph* dev = app.batPresent ? nullptr : lowPeripheral(app);
                 const int level = std::clamp(dev ? dev->pct : app.batPct, 0, 100);
                 const double iconY = r.y + dy + 8;
-                drawIcon(cr, lowIcon, r.x + (r.w - 22) / 2.0, iconY, 22, ink, false);
+                drawIcon(cr, icon, r.x + (r.w - 22) / 2.0, iconY, 22, ink, false);
                 PangoFontDescription* bf = pango_font_description_from_string("Sans Bold 9");
                 pango_layout_set_font_description(layout, bf);
                 pango_layout_set_text(layout, (std::to_string(level) + "%").c_str(), -1);
@@ -2234,7 +2235,7 @@ void drawSide(Bar& bar) {
                 cairo_move_to(cr, r.x + (r.w - tw) / 2.0, iconY + 22 + 2);
                 pango_cairo_show_layout(cr, layout);
                 pango_font_description_free(bf);
-            } else drawIcon(cr, lowIcon, r.x + (r.w - 22) / 2.0, r.y + dy + (r.h - 22) / 2.0, 22, ink, k == 0);
+            } else drawIcon(cr, icon, r.x + (r.w - 22) / 2.0, r.y + dy + (r.h - 22) / 2.0, 22, ink, k == 0);
             cairo_pop_group_to_source(cr);
             cairo_paint_with_alpha(cr, p);
         } else if (it.id == HitAvatar) {

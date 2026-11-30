@@ -598,7 +598,7 @@ int main(int argc, char** argv) {
         }
         if ((app.cfg.keepAwake != 0) != (app.idler != nullptr)) setKeepAwake(app, app.cfg.keepAwake != 0);
         {
-            const bool want[4] = {app.recording, app.muted, app.netKind == "none", (app.batPresent && !app.batCharging && app.batPct <= app.cfg.batteryLow) || lowPeripheral(app) != nullptr};
+            const bool want[4] = {app.recording, app.muted, app.netKind == "none", app.batPresent || lowPeripheral(app) != nullptr};
             const double dt = app.statusLast == std::chrono::steady_clock::time_point{} ? 0.016 : std::min(0.1, std::chrono::duration<double>(before - app.statusLast).count());
             bool moving = false;
             for (int i = 0; i < 4; i++) {
