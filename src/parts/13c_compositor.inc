@@ -285,6 +285,7 @@ std::string wmFocusedOutputInfo() {
 struct WmEvents {
     bool occupied = false;
     bool window = false;
+    bool title = false;     // the title changed without changing the dock window list
     bool focus = false;
     bool keyboard = false;
     bool covered = false;   // a window may have gone fullscreen or left it
@@ -293,7 +294,7 @@ struct WmEvents {
     int workspace = 0;
 };
 
-void wmClassifyEvent(const std::string& line, WmEvents& e) {
+void wmClassifyEvent(const std::string& line, WmEvents& e, std::string& hyprActiveWindow) {
     if (wmKind() == Wm::Niri) {
         const auto is = [&line](const char* name) { return line.rfind(std::string("{\"") + name + "\":", 0) == 0; };
         if (is("WorkspacesChanged")) e.occupied = e.window = e.focus = e.reread = true;
@@ -324,10 +325,20 @@ void wmClassifyEvent(const std::string& line, WmEvents& e) {
     const auto starts = [&line](const char* p) { return line.rfind(p, 0) == 0; };
     if (starts("createworkspace>>") || starts("destroyworkspace>>") || starts("openwindow>>") || starts("closewindow>>") || starts("movewindow>>"))
         e.occupied = true;
-    if (starts("activewindow>>") || starts("windowtitle>>") || starts("closewindow>>") || starts("openwindow>>") || starts("workspace>>"))
+    if (starts("closewindow>>") || starts("openwindow>>") || starts("workspace>>"))
         e.window = true;
-    if (starts("activewindow>>")) e.focus = true;
-    if (starts("fullscreen>>") || starts("workspace>>") || starts("activewindow>>") || starts("closewindow>>") || starts("openwindow>>") || starts("movewindow>>")) e.covered = true;
+    if (starts("windowtitle>>")) e.title = true;
+    // Hyprland can re-emit activewindow events when the focused window's title changes.
+    // Use the address to distinguish those updates from an actual focus change.
+    constexpr std::string_view activeWindowEvent = "activewindowv2>>";
+    if (line.starts_with(activeWindowEvent)) {
+        const std::string_view address = std::string_view(line).substr(activeWindowEvent.size());
+        if (address != hyprActiveWindow) {
+            hyprActiveWindow = address;
+            e.window = e.focus = e.covered = true;
+        }
+    }
+    if (starts("fullscreen>>") || starts("workspace>>") || starts("closewindow>>") || starts("openwindow>>") || starts("movewindow>>")) e.covered = true;
     if (starts("activelayout>>") || starts("configreloaded>>")) e.keyboard = true;
     if (starts("workspace>>")) {
         const int id = std::atoi(line.c_str() + 11);
