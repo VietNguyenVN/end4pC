@@ -87,7 +87,9 @@ void applyListing(Listing& l) {
     if (!pane().keepScroll) { pane().scroll = 0; pane().band.reset(); }
     rebuildView();
 }
+void saveViewPrefs();
 void resort() {
+    saveViewPrefs();
     sortPaneEntries();
     rebuildView();
 }
@@ -132,6 +134,41 @@ void focusPane(int index) {
     g.dirty = true;
 }
 
+// The way the lists are shown (view, order, the disk meter) is kept between runs, in ~/.local/share/end4pC/fil3s.txt.
+std::string viewPrefsFile() { return dataDir() + "/fil3s.txt"; }
+void saveViewPrefs() {
+    static const char* sorts[] = {"name", "size", "date", "type", "extension", "accessed"};
+    static const char* modes[] = {"icons", "details", "compact"};
+    const Pane& p = pane();
+    std::error_code ec;
+    fs::create_directories(dataDir(), ec);
+    const std::string tmp = viewPrefsFile() + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        f << "view=" << modes[static_cast<int>(p.mode)] << "\nsort=" << sorts[static_cast<int>(p.sort)] << "\ndescending=" << (p.descending ? 1 : 0)
+          << "\nfoldersFirst=" << (p.foldersFirst ? 1 : 0) << "\nhiddenLast=" << (p.hiddenLast ? 1 : 0) << "\ndiskPercent=" << (g.spaceAsPercent ? 1 : 0) << "\n";
+        if (!f) return;
+    }
+    fs::rename(tmp, viewPrefsFile(), ec);
+}
+void loadViewPrefs() {
+    std::ifstream f(viewPrefsFile());
+    std::string line;
+    while (std::getline(f, line)) {
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+        for (Pane& p : g.panes) {
+            if (k == "view") p.mode = v == "details" ? ViewMode::Details : v == "compact" ? ViewMode::Compact : ViewMode::Icons;
+            else if (k == "sort") p.sort = v == "size" ? Sort::Size : v == "date" ? Sort::Date : v == "type" ? Sort::Type : v == "extension" ? Sort::Extension : v == "accessed" ? Sort::Accessed : Sort::Name;
+            else if (k == "descending") p.descending = v == "1";
+            else if (k == "foldersFirst") p.foldersFirst = v != "0";
+            else if (k == "hiddenLast") p.hiddenLast = v == "1";
+        }
+        if (k == "diskPercent") g.spaceAsPercent = v != "0";
+    }
+}
+
 void setView(ViewMode mode) {
     if (pane().mode == mode) return;
     pane().mode = mode;
@@ -140,6 +177,7 @@ void setView(ViewMode mode) {
     pane().lastClickIndex = -1;
     pane().dragScroll = pane().lasso = false;
     g.dirty = true;
+    saveViewPrefs();
 }
 
 void setSort(Sort by) {
@@ -1178,7 +1216,7 @@ void onClick(uint32_t button) {
         case StatusCancel: g.worker.cancelAll(); break;
         case EmptyNewFile: openDialog(Dlg::NewFile, i18n::tr("New file")); break;
         case EmptyNewFolder: openDialog(Dlg::NewFolder, i18n::tr("New folder")); break;
-        case DiskSpace: g.spaceAsPercent = !g.spaceAsPercent; g.dirty = true; break;
+        case DiskSpace: g.spaceAsPercent = !g.spaceAsPercent; g.dirty = true; saveViewPrefs(); break;
         case Empty:
             pane().lassoBase = modActive(XKB_MOD_NAME_CTRL) || modActive(XKB_MOD_NAME_SHIFT) ? pane().selected : std::set<std::string>{};
             pane().selected = pane().lassoBase;
@@ -1561,6 +1599,7 @@ int run(int argc, char** argv) {
     g.showHidden = readFile(hiddenPreferenceFile()) == "1";
     g.favorites = loadFavorites();
     g.favoritesFirst = favoritesFirstPreference();
+    loadViewPrefs();
     std::string mat, style, scale;
     matsym::assetsDir() = assetsDir();
     matsym::enabled() = jsonValue(cfg, "materialIcons", mat) && mat == "1";

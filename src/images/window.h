@@ -3,6 +3,25 @@
 #pragma once
 
 void say(const std::string& msg) { g.toast = msg; g.toastAt = Clock::now(); g.dirty = true; }
+
+// The tool, the colour and the thickness of the drawing are kept between runs (~/.local/share/end4pC/imag3s.txt).
+std::string settingsPath() { return dataDir() + "/imag3s.txt"; }
+void saveSettings() {
+    std::error_code ec;
+    fs::create_directories(dataDir(), ec);
+    std::ofstream f(settingsPath(), std::ios::trunc);
+    f << "tool=" << static_cast<int>(g.tool) << "\ncolor=" << g.colorIdx << "\nwidth=" << g.widthStep << "\n";
+}
+void loadSettings() {
+    std::ifstream f(settingsPath());
+    std::string line;
+    while (std::getline(f, line)) {
+        const int v = std::atoi(line.c_str() + (line.find('=') == std::string::npos ? line.size() : line.find('=') + 1));
+        if (line.rfind("tool=", 0) == 0 && v >= 0 && v < static_cast<int>(std::size(kTools))) g.tool = static_cast<im::Tool>(v);
+        else if (line.rfind("color=", 0) == 0 && v >= 0 && v < kColors) g.colorIdx = v;
+        else if (line.rfind("width=", 0) == 0 && v >= 1 && v <= 3) g.widthStep = v;
+    }
+}
 void wake() { const char c = 1; if (g_wakeFd >= 0 && write(g_wakeFd, &c, 1) < 0) {} }
 
 // ---- the pictures ----------------------------------------------------------------------------------------------------------------------
@@ -479,7 +498,7 @@ bool handleKey(uint32_t key) {
         default: break;
     }
     if (g.editing) {  // the tools by number
-        if (sym >= XKB_KEY_3 && sym <= XKB_KEY_9) { g.tool = kTools[sym - XKB_KEY_3]; return false; }
+        if (sym >= XKB_KEY_3 && sym <= XKB_KEY_9) { g.tool = kTools[sym - XKB_KEY_3]; saveSettings(); return false; }
     }
     return false;
 }
@@ -558,9 +577,9 @@ void onClick(uint32_t button) {
         case BtnClose: requestQuit(); break;
         case AnimBtn: g.animPlaying = !g.animPlaying; scheduleFrame(); break;
         case ZoomChip: if (g.fit || std::fabs(g.zoom - 1) > 0.01) zoomAt(1.0, g.canvas.x + g.canvas.w / 2, g.canvas.y + g.canvas.h / 2); else zoomFit(); break;
-        case ToolBtn: commitText(); g.tool = static_cast<im::Tool>(arg); break;
-        case ColorBtn: g.colorIdx = arg; break;
-        case WidthBtn: g.widthStep = arg; break;
+        case ToolBtn: commitText(); g.tool = static_cast<im::Tool>(arg); saveSettings(); break;
+        case ColorBtn: g.colorIdx = arg; saveSettings(); break;
+        case WidthBtn: g.widthStep = arg; saveSettings(); break;
         case BtnUndo: undo(); break;
         case BtnRedo: redo(); break;
         case BtnFlip: mirror(); break;
@@ -793,6 +812,7 @@ int run(int argc, char** argv) {
     applyShellFont(fontFamilyFromConfig(dataDir() + "/config.json"), fontWeightFromConfig(dataDir() + "/config.json", "fontWeightText", 450), fontWeightFromConfig(dataDir() + "/config.json", "fontWeightTitle", 550));
     loadColors();
     findExtensions();
+    loadSettings();
     if (!connectWayland()) return 1;
     g.xkbCtx = g.xkbCtx ? g.xkbCtx : xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     {
