@@ -7,6 +7,7 @@ void onOutputName(void* d, wl_output*, const char* name) {
     if (info->app->ready) {
         createBar(*info->app, info->output, info->name);
         syncWallpaperPalette(*info->app);
+        drawSelector(*info->app);
     }
 }
 const wl_output_listener kOutputListener = {
@@ -147,6 +148,7 @@ void onGlobalRemove(void* d, wl_registry*, uint32_t name) {
     if (std::erase_if(app->outputs, [&](const auto& o) { return o->name == name; })) {
         applyCorners(*app);
         syncWallpaperPalette(*app);
+        drawSelector(*app);
     }
 }
 
