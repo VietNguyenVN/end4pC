@@ -50,6 +50,7 @@
 #include "../shellfont.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "model.h"
+#include "txn.h"
 #include "xdg-shell-client-protocol.h"
 
 namespace {
@@ -67,6 +68,7 @@ constexpr double kPad = 16, kHead = 44, kTabsY = 76, kTabH = 36, kContentY = 126
 enum Id { None, BtnSettings, BtnHelp, BtnClose, SearchBox, SearchClear, TabBtn, FilterBtn, CatBtn, Card, HeroCard, ToggleBtn, AurHelperBtn, DialogClose, DialogMain, DialogSecond, DialogThird, PackageWebsite, AurPageLink, AurConfirm, AurRetry,
           UpdateAll, UpdateWithAur, Refresh, TransactionDetails, TransactionClose, TransactionYes, TransactionNo, TransactionSend, Scrim, Content };
 struct Hit { Rect r; int id, arg; };
+#include "../gui/pageslide.h"
 enum class AurAction { Install, Update, Rebuild };
 enum class Tab { Discover = 0, Installed = 1, Updates = 2, Settings = 3 };
 
@@ -121,6 +123,7 @@ struct App {
     bool inside = false;
     int hoverId = None, hoverArg = 0;
     std::vector<Hit> hits;
+    PageSlide slide;  // the change of page (Discover, Installed, Updates, Settings)
 
     // What the user chose (Settings tab, kept in softwar3.txt).
     bool useFlatpak = true, usePacman = true, useAur = false, showFeatured = true;
@@ -174,6 +177,9 @@ struct App {
     // Jobs.
     bool transactionOpen = false, transactionDetails = false, transactionOk = false;
     std::deque<std::string> transactionLog;
+    sw::TxnState txn;                // what the transaction says it is doing (steps, packages, counters)
+    Clock::time_point txnStart = Clock::now();
+    int txnLogRows = 11;
     std::string transactionPartial, transactionInput;
     int transactionScroll = 0;
     int transactionFd = -1;   // accessed under jobMutex

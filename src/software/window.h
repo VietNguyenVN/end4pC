@@ -503,12 +503,13 @@ bool runTransactionCommand(const std::vector<std::string>& command) {
         post([lines = std::move(lines), partial = line]() mutable {
             for (auto& entry : lines) {
                 g.jobText = entry;
+                g.txn.feed(entry);
                 g.transactionLog.push_back(std::move(entry));
                 if (g.transactionLog.size() > 2000) g.transactionLog.pop_front();
             }
             if (g.transactionPartial != partial) g.transactionInput.clear();
             g.transactionPartial = std::move(partial);
-            if (sw::packagePrompt(g.transactionPartial) != sw::Prompt::None) g.transactionDetails = true;
+            g.txn.live(g.transactionPartial);
             g.dirty = true;
         });
     }
@@ -533,6 +534,8 @@ void startTransaction(std::string title, std::vector<std::vector<std::string>> c
     g.transactionLog.clear();
     g.transactionPartial.clear();
     g.transactionInput.clear();
+    g.txn = {};
+    g.txnStart = Clock::now();
     g.jobName = std::move(title);
     g.jobText.clear();
     g.dirty = true;
@@ -548,6 +551,7 @@ void startTransaction(std::string title, std::vector<std::vector<std::string>> c
             g.busyKeys.erase(key);
             g.jobRunning = false;
             g.transactionOk = ok;
+            g.txn.finish(ok);
             g.transactionDetails = g.transactionDetails || !ok;
             g.dirty = true;
             loadAll();
@@ -802,10 +806,10 @@ void onClick(uint32_t button) {
     switch (id) {
         case BtnClose: g.running = false; break;
         case BtnHelp: g.helpOpen = true; break;
-        case BtnSettings: g.tab = g.tab == Tab::Settings ? Tab::Discover : Tab::Settings; g.band.reset(); g.filter = 0; break;
+        case BtnSettings: goToTab(g.tab == Tab::Settings ? Tab::Discover : Tab::Settings); g.band.reset(); g.filter = 0; break;
         case SearchClear: g.query.clear(); g.cursor = 0; queryChanged(); break;
         case SearchBox: break;
-        case TabBtn: g.tab = static_cast<Tab>(arg); g.band.reset(); g.filter = 0; break;
+        case TabBtn: goToTab(static_cast<Tab>(arg)); g.band.reset(); g.filter = 0; break;
         case FilterBtn: g.filter = arg; g.band.reset(); break;
         case CatBtn: g.category = arg; g.band.reset(); break;
         case Card: if (arg >= 0 && arg < static_cast<int>(g.shown.size())) openDetail(g.shown[static_cast<size_t>(arg)]); break;
@@ -834,7 +838,7 @@ void onClick(uint32_t button) {
 void onWheel(double v) {
     if (g.transactionOpen) {
         if (g.transactionDetails) {
-            const int bound = std::max(0, static_cast<int>(g.transactionLog.size()) - 11);
+            const int bound = std::max(0, static_cast<int>(g.transactionLog.size()) - g.txnLogRows);
             g.transactionScroll = std::clamp(g.transactionScroll + (v > 0 ? -3 : 3), 0, bound);
             g.dirty = true;
         }
@@ -1015,7 +1019,8 @@ void tick() {
 }
 
 int pollTimeout() {
-    int t = g.jobRunning || g.loadingFlatpak || g.loadingPacman || g.searchingPacman || g.searchingAur || g.detailLoading || g.pkgbuildLoading ? 40 : g.band.busy() ? 16 : 260;
+    if (g.slide.active) g.dirty = true;  // the change of page moves every frame
+    int t = g.jobRunning || g.loadingFlatpak || g.loadingPacman || g.searchingPacman || g.searchingAur || g.detailLoading || g.pkgbuildLoading ? 40 : g.band.busy() || g.slide.active ? 16 : 260;
     if (g.repeatKey) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(g.repeatAt - Clock::now()).count();
         t = std::min<int>(t, static_cast<int>(std::max<long long>(1, left)));

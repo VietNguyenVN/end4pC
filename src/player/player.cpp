@@ -61,6 +61,7 @@ constexpr double kPad = 24, kRadius = 36, kLeftW = 400, kEdge = 16, kGap = 12, k
 
 enum Id { None, BtnOpen, BtnClose, TabLyrics, TabQueue, TabPlaylists, BtnShuffle, BtnPrev, BtnPlay, BtnNext, BtnRepeat, Progress, VolumeBar, QueueRow, LyricRow, SearchField, SearchClear, NameField, SaveList, PlaylistRow, PlaylistDelete, UpNext, BtnLyricStyle, ShapeTile, ShapeMenuBg, LyStyleItem, LyStyleMenuBg };
 struct Hit { Rect r; int id, arg; };
+#include "../gui/pageslide.h"
 enum class Drag { None, Seek, Volume };
 
 struct Buffer {
@@ -151,6 +152,7 @@ struct App {
     double lyDuration = 0;
     bool lyPending = false;  // the lyrics of this track were not asked for yet
     bool styleMenu = false;  // the drop-down of the look of the lyrics is open
+    PageSlide slide;       // the change of tab (the content slides and fades like the pages of the Tools window)
     bool tabBusy = false;  // the highlight of the tabs is gliding
     std::vector<double> lyHeights;
     Elastic queueBand;

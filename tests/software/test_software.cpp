@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "../../src/software/model.h"
+#include "../../src/software/txn.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -14,6 +15,39 @@ int main() {
     CHECK(validFlatpakId("org.mozilla.firefox") && validFlatpakId("io.github.some_app-x.App"));
     CHECK(!validFlatpakId("firefox") && !validFlatpakId("-x.y") && !validFlatpakId("a.b c") && !validFlatpakId("a..") && !validFlatpakId("a/b.c"));
     CHECK(validRemote("flathub") && !validRemote("--user") && !validRemote("a b"));
+
+    // the transaction of a system update
+    {
+        TxnState t;
+        for (const char* l : {":: Synchronizing package databases...", " core                 130.4 KiB  1.01 MiB/s 00:00 [######] 100%", ":: Starting full system upgrade...", "resolving dependencies...",
+                              "looking for conflicting packages...", "Packages (3) linux-6.18.13.arch1-1  mesa-25.1.0-1  lib32-glibc-2.40-2", "Total Download Size:   75.00 MiB",
+                              "Total Installed Size:  300.00 MiB", ":: Proceed with installation? [Y/n]", ":: Retrieving packages...",
+                              " mesa-25.1.0-1-x86_64     25.0 MiB  5.00 MiB/s 00:05 [######] 100%", " linux-6.18.13.arch1-1-x86_64   50.0 MiB  8.00 MiB/s 00:06 [######] 100%",
+                              "(3/3) checking keys in keyring", "(3/3) checking package integrity", ":: Processing package changes...", "(1/3) upgrading linux", "(2/3) upgrading mesa"})
+            t.feed(l);
+        CHECK(t.packages.size() == 3 && t.packages[0].name == "linux" && t.packages[1].name == "mesa" && t.packages[2].name == "lib32-glibc");
+        CHECK(t.kernel && t.total == 3 && t.totalDownloadMiB == 75.0);
+        CHECK(t.packages[0].downloaded && t.packages[1].downloaded && t.packages[2].downloaded);
+        CHECK(t.phase == TxnState::Installing && t.installedCount == 1 && t.current == "mesa");
+        CHECK(t.progress() > 0.45 && t.progress() < 0.96);
+        t.feed(":: Running post-transaction hooks...");
+        CHECK(t.phase == TxnState::Hooks && t.installedCount == 2);
+        t.finish(true);
+        CHECK(t.phase == TxnState::Done && t.installedCount == 3 && t.progress() == 1.0);
+        TxnState u;
+        u.feed("Packages (1) foo-1.0-1");
+        u.live(" foo-1.0-1-x86_64   1.0 MiB  1.0 MiB/s 00:01 [###---] 40%");
+        CHECK(u.liveName == "foo" && u.livePct == 40 && u.phase == TxnState::Downloading);
+        TxnState v;  // VerbosePkgLists
+        v.feed("Package (2)  Old Version  New Version  Net Change  Download Size");
+        v.feed("extra/mesa   25.0-1  25.1-1  1.00 MiB  20.00 MiB");
+        v.feed("core/zlib    1.3-1   1.3.1-1  0.00 MiB  0.10 MiB");
+        CHECK(v.packages.size() == 2 && v.packages[0].name == "mesa" && v.packages[0].from == "25.0-1" && v.packages[0].sizeMiB == 20.0);
+        TxnState f;  // flatpak: nothing known
+        f.feed("Looking for updates…");
+        CHECK(f.packages.empty());
+        CHECK(TxnState::nameOf("lib32-glibc-2.40-2") == "lib32-glibc" && TxnState::nameOf("a") == "a");
+    }
 
     // flatpak table
     {

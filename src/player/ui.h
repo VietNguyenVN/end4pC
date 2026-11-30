@@ -152,13 +152,29 @@ void drawNowPlaying(cairo_t* cr, const Rect& card) {
     if (!g.cover) icon(cr, "music-notes", coverX + coverSize / 2 - coverSize * 0.18, coverY + coverSize / 2 - coverSize * 0.18, static_cast<int>(coverSize * 0.36), color("on_primary_container"), 0.8);
 
     // The names.
+    // The names, centred and wrapped onto more lines when they are long (nothing is cut while there is room; in a small window the lines are limited).
     const double ty = coverY + coverSize + 18;
     const std::string title = info ? info->title : i18n::tr("Nothing playing");
-    text(cr, title, card.x + kPad, ty, 22, true, color("on_surface"), 1, inner, 1);
-    if (info) {
-        text(cr, info->artist, card.x + kPad, ty + 32, 15, false, color("on_surface_variant"), 1, inner, 1);
-        text(cr, info->album, card.x + kPad, ty + 54, 13, false, color("on_surface_variant"), 0.7, inner, 1);
+    const std::string artist = info ? info->artist : "", album = info ? info->album : "";
+    const double avail = std::max(40.0, barY - 14 - ty);
+    auto block = [&](const std::string& s, double px, bool bold, int maxLines) {
+        if (s.empty()) return 0.0;
+        const double one = textHeight(s, px, bold), all = textHeight(s, px, bold, inner);
+        return std::min(all, one * maxLines);
+    };
+    int tl = 3, al = 2, bl = 2;
+    constexpr double gap = 6;
+    for (const int level : {0, 1, 2}) {
+        tl = level == 0 ? 3 : level == 1 ? 2 : 1;
+        al = level == 0 ? 2 : 1;
+        bl = level == 0 ? 2 : 1;
+        const double total = block(title, 22, true, tl) + (artist.empty() ? 0 : gap + block(artist, 15, false, al)) + (album.empty() ? 0 : gap + block(album, 13, false, bl));
+        if (total <= avail) break;
     }
+    double ny = ty;
+    ny += text(cr, title, card.x + kPad, ny, 22, true, color("on_surface"), 1, inner, 1, true, tl) + gap;
+    if (!artist.empty()) ny += text(cr, artist, card.x + kPad, ny, 15, false, color("on_surface_variant"), 1, inner, 1, true, al) + gap;
+    if (!album.empty()) text(cr, album, card.x + kPad, ny, 13, false, color("on_surface_variant"), 0.7, inner, 1, true, bl);
 
     // The extras, at the bottom of the card.
     if (extrasH > 0) {
@@ -446,16 +462,34 @@ void drawLyricStyleDropdown(cairo_t* cr, const Rect& area) {
     }
 }
 
+// What a tab shows inside the right card.
+void drawTabContent(cairo_t* cr, const Rect& area, int tab) {
+    if (tab == 0) {
+        drawLyrics(cr, area);
+        if (!g.lyrics.empty()) drawLyricStyleDropdown(cr, area);
+    } else if (tab == 1) drawQueue(cr, area);
+    else drawPlaylists(cr, area);
+}
+
 void drawRight(cairo_t* cr, const Rect& card) {
     src(cr, color("surface_container"));
     rrect(cr, card.x, card.y, card.w, card.h, 28);
     cairo_fill(cr);
     const Rect area{card.x + 12, card.y + 12, card.w - 24, card.h - 24};
-    if (g.tab == 0) {
-        drawLyrics(cr, area);
-        if (!g.lyrics.empty()) drawLyricStyleDropdown(cr, area);
-    } else if (g.tab == 1) drawQueue(cr, area);
-    else drawPlaylists(cr, area);
+    if (g.slide.running()) drawSlide(cr, area, g.slide, g.hits, [&] { drawTabContent(cr, area, g.tab); });
+    else drawTabContent(cr, area, g.tab);
+}
+
+// Goes to another tab with the slide of the Tools window: the tab that leaves is drawn once into a picture first.
+void setTab(int to) {
+    if (to == g.tab) return;
+    const double cx = kEdge + kLeftW + kGap, cw = g.width - 2 * kEdge - kLeftW - kGap, ch = g.height - kEdge - kTop;
+    const Rect area{cx + 12, kTop + 12, cw - 24, ch - 24};
+    const size_t keep = g.hits.size();
+    const int from = g.tab;
+    g.slide.begin(snapshotRegion(area, g.scale.factor(), [&](cairo_t* c) { drawTabContent(c, area, from); }), to > from ? 1 : -1);
+    g.hits.resize(keep);
+    g.tab = to;
 }
 
 // The three tabs sit in the header like the ones of the Tools window: one capsule, the open tab is a filled pill with its name that glides to the tab that is

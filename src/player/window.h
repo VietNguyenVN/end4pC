@@ -158,10 +158,10 @@ void onClick() {
         case SearchField: g.focus = 1; g.search.cur = g.search.s.size(); g.dirty = true; break;
         case NameField: g.focus = 2; g.plName.cur = g.plName.s.size(); g.dirty = true; break;
         case SearchClear: g.search = {}; g.viewDirty = true; g.dirty = true; break;
-        case TabPlaylists: g.tab = 2; g.playlistsDirty = true; g.plNote.clear(); g.dirty = true; break;
+        case TabPlaylists: setTab(2); g.playlistsDirty = true; g.plNote.clear(); g.dirty = true; break;
         case SaveList: saveQueueAsPlaylist(); break;
         case PlaylistRow:
-            if (g.hoverArg >= 0 && g.hoverArg < static_cast<int>(g.playlists.size())) { loadPlaylistFile(g.playlists[static_cast<size_t>(g.hoverArg)].path, true); g.tab = 1; g.search = {}; }
+            if (g.hoverArg >= 0 && g.hoverArg < static_cast<int>(g.playlists.size())) { loadPlaylistFile(g.playlists[static_cast<size_t>(g.hoverArg)].path, true); setTab(1); g.search = {}; }
             break;
         case PlaylistDelete:
             if (g.hoverArg >= 0 && g.hoverArg < static_cast<int>(g.playlists.size())) deletePlaylist(g.playlists[static_cast<size_t>(g.hoverArg)].path);
@@ -169,8 +169,8 @@ void onClick() {
         case BtnClose: g.running = false; break;
         case BtnOpen: chooseFolder(); break;
         case BtnLyricStyle: g.styleMenu = true; g.dirty = true; break;
-        case TabLyrics: g.tab = 0; g.dirty = true; break;
-        case TabQueue: g.tab = 1; g.queueToCurrent = true; g.dirty = true; break;
+        case TabLyrics: setTab(0); g.dirty = true; break;
+        case TabQueue: setTab(1); g.queueToCurrent = true; g.dirty = true; break;
         case BtnShuffle: g.saved.shuffle = !g.saved.shuffle; g.nextIndex = pickNext(); saveSaved(g.saved); g.dirty = true; break;
         case BtnRepeat: g.saved.repeat = (g.saved.repeat + 1) % 3; saveSaved(g.saved); g.dirty = true; break;
         case BtnPrev: previousTrack(); break;
@@ -289,7 +289,7 @@ bool handleKey(uint32_t key) {
             return fieldKey(key, sym, ctrl);
         }
     }
-    if (ctrl && (sym == XKB_KEY_f || sym == XKB_KEY_F)) { g.tab = 1; g.focus = 1; g.search.cur = g.search.s.size(); g.caretReset = Clock::now(); g.dirty = true; return false; }
+    if (ctrl && (sym == XKB_KEY_f || sym == XKB_KEY_F)) { setTab(1); g.focus = 1; g.search.cur = g.search.s.size(); g.caretReset = Clock::now(); g.dirty = true; return false; }
     if (ctrl && (sym == XKB_KEY_q || sym == XKB_KEY_w)) { g.running = false; return false; }
     if (ctrl && sym == XKB_KEY_o) { chooseFolder(); return false; }
     switch (sym) {
@@ -302,8 +302,8 @@ bool handleKey(uint32_t key) {
         case XKB_KEY_p: case XKB_KEY_P: previousTrack(); return false;
         case XKB_KEY_s: case XKB_KEY_S: g.saved.shuffle = !g.saved.shuffle; g.nextIndex = pickNext(); saveSaved(g.saved); g.dirty = true; return false;
         case XKB_KEY_r: case XKB_KEY_R: g.saved.repeat = (g.saved.repeat + 1) % 3; saveSaved(g.saved); g.dirty = true; return false;
-        case XKB_KEY_l: case XKB_KEY_L: g.tab = 0; g.dirty = true; return false;
-        case XKB_KEY_q: case XKB_KEY_Q: g.tab = 1; g.queueToCurrent = true; g.dirty = true; return false;
+        case XKB_KEY_l: case XKB_KEY_L: setTab(0); g.dirty = true; return false;
+        case XKB_KEY_q: case XKB_KEY_Q: setTab(1); g.queueToCurrent = true; g.dirty = true; return false;
         default: return false;
     }
 }
@@ -417,7 +417,7 @@ void tick() {
     }
     if (playing && wave) { g.waveDirty = true; g.lastWave = now; }  // the wave moves while it plays
     if (g.lyPending && g.tab == 0) { g.lyPending = false; requestLyrics(g.lyTitle, g.lyArtist, g.lyDuration); g.dirty = true; }  // the lyrics tab is open: now they are asked for
-    if (g.tabBusy || g.morphing || g.shapeMenuBusy) g.dirty = true;
+    if (g.tabBusy || g.morphing || g.shapeMenuBusy || g.slide.active) g.dirty = true;
     if (g.lyBusy && g.tab == 0) g.dirty = true;                       // the lyrics are gliding
     if (g.engine->takeEnded()) {
         if (g.saved.repeat == 2 && g.current >= 0) playIndex(g.current, false);
@@ -448,7 +448,7 @@ void tick() {
 
 int pollTimeoutBase() {
     int t = g.engine && g.engine->state() == player::State::Playing ? 33 : 250;
-    if (g.queueBand.busy() || g.plBand.busy() || (g.lyBusy && g.tab == 0) || g.tabBusy || g.morphing || g.shapeMenuBusy) t = 16;
+    if (g.queueBand.busy() || g.plBand.busy() || (g.lyBusy && g.tab == 0) || g.tabBusy || g.morphing || g.shapeMenuBusy || g.slide.active) t = 16;
     else if (g.focus != 0) t = std::min(t, 120);
     return t;
 }

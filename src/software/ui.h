@@ -971,66 +971,7 @@ void drawStatus(cairo_t* cr, int W, int H) {
     text(cr, line, x + (busy ? 48 : 24), y + 14, 14, false, color("inverse_on_surface"), 1, w - (busy ? 72 : 48));
 }
 
-void drawTransaction(cairo_t* cr, int W, int H) {
-    const auto prompt = g.jobRunning ? sw::packagePrompt(g.transactionPartial) : sw::Prompt::None;
-    const bool details = g.transactionDetails || prompt != sw::Prompt::None;
-    const Rect r = dialogBox(cr, W, H, 650, details ? 415 : 210);
-    const double x = r.x + 26, width = r.w - 52;
-    text(cr, g.jobName, x, r.y + 22, 23, true, color("on_surface"), 1, width);
-    const double bar = r.y + 66;
-    src(cr, color("surface_container_highest"));
-    rrect(cr, x, bar, width, 7, 3.5);
-    cairo_fill(cr);
-    if (g.jobRunning && prompt == sw::Prompt::None) {
-        const double t = std::chrono::duration<double>(Clock::now() - g.start).count();
-        const double segment = width * 0.23;
-        src(cr, color("primary"));
-        rrect(cr, x + (width - segment) * (0.5 - 0.5 * std::cos(t * 2.5)), bar, segment, 7, 3.5);
-        cairo_fill(cr);
-    } else if (!g.jobRunning) {
-        src(cr, color(g.transactionOk ? "primary" : "error"));
-        rrect(cr, x, bar, width, 7, 3.5);
-        cairo_fill(cr);
-    }
-    const std::string status = g.jobRunning
-        ? (!g.transactionPartial.empty() ? g.transactionPartial : g.jobText.empty() ? i18n::tr("Waiting for the package manager…") : g.jobText)
-        : g.transactionOk ? i18n::tr("Package manager finished") : i18n::tr("Operation did not complete");
-    text(cr, status, x, r.y + 85, 14, false, color("on_surface_variant"), 1, width);
-
-    const double buttonY = r.y + r.h - 61;
-    if (details) {
-        const Rect box{x, r.y + 115, width, buttonY - r.y - 128};
-        src(cr, color("surface_container_lowest"));
-        rrect(cr, box.x, box.y, box.w, box.h, 12);
-        cairo_fill(cr);
-        const int count = static_cast<int>(g.transactionLog.size());
-        const int rows = std::max(1, static_cast<int>((box.h - 14) / 19));
-        const int skip = std::clamp(g.transactionScroll, 0, std::max(0, count - rows));
-        const int end = count - skip;
-        double y = box.y + 8;
-        for (int i = std::max(0, end - rows); i < end; ++i, y += 19) {
-            text(cr, g.transactionLog[static_cast<size_t>(i)], box.x + 12, y, 12, false, color("on_surface_variant"), 1, box.w - 24);
-        }
-    }
-
-    double right = x + width;
-    auto button = [&](const std::string& label, int id, int style) {
-        const double w = pillWidth(label);
-        right -= w;
-        pillButton(cr, {right, buttonY, w, 36}, id, 0, label, style);
-        right -= 8;
-    };
-    if (!g.jobRunning) button(i18n::tr("Close"), TransactionClose, 0);
-    if (prompt == sw::Prompt::YesNo) {
-        button(i18n::tr("Yes"), TransactionYes, 0);
-        button(i18n::tr("No"), TransactionNo, 1);
-    } else if (prompt == sw::Prompt::Selection) {
-        button(i18n::tr("Send"), TransactionSend, 0);
-        const std::string reply = g.transactionInput.empty() ? i18n::tr("Type a selection, or press Enter for the default") : g.transactionInput;
-        text(cr, reply, x, buttonY + 10, 14, false, color("on_surface"), 1, right - x);
-    }
-    if (prompt == sw::Prompt::None) button(details ? i18n::tr("Hide details") : i18n::tr("Show details"), TransactionDetails, 1);
-}
+#include "txn_view.h"
 
 void drawContent(cairo_t* cr, int W, int H) {
     const Rect area{kPad, kContentY, W - 2 * kPad, H - kContentY - kPad};
@@ -1112,6 +1053,18 @@ void drawContent(cairo_t* cr, int W, int H) {
     }
 }
 
+// Where the pages change: the content under the tabs.
+Rect contentRegion(int W, int H) { return {kPad - 4, kContentY, W - 2 * kPad + 8, H - kContentY - kPad}; }
+
+// Goes to another page with the slide of the Tools window: the page that leaves is drawn once into a picture first.
+void goToTab(Tab to) {
+    if (to == g.tab) return;
+    const size_t keep = g.hits.size();
+    g.slide.begin(snapshotRegion(contentRegion(g.width, g.height), g.scale.factor(), [&](cairo_t* c) { drawContent(c, g.width, g.height); }), to > g.tab ? 1 : -1);
+    g.hits.resize(keep);
+    g.tab = to;
+}
+
 void drawWindow(cairo_t* cr, int W, int H) {
     g.hits.clear();
     cairo_rectangle(cr, 0, 0, W, H);
@@ -1144,7 +1097,8 @@ void drawWindow(cairo_t* cr, int W, int H) {
     const double sw = std::min(520.0, W - 2 * 240.0);
     drawSearch(cr, {(W - sw) / 2, y, sw, h});
     drawTabs(cr, W);
-    drawContent(cr, W, H);
+    if (g.slide.running()) drawSlide(cr, contentRegion(W, H), g.slide, g.hits, [&] { drawContent(cr, W, H); });
+    else drawContent(cr, W, H);
     if (!g.transactionOpen) drawStatus(cr, W, H);
     if (g.detailOpen) drawDetail(cr, W, H);
     if (g.helpOpen) drawHelp(cr, W, H);
