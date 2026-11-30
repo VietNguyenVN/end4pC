@@ -7,13 +7,15 @@
 struct PageSlide {
     static constexpr double kSeconds = 0.26, kDistance = 64;
     cairo_surface_t* old = nullptr;  // the picture of the page that is leaving
+    cairo_surface_t* incoming = nullptr;  // optional snapshot of the page that is entering
     Clock::time_point start{};
     int dir = 1;
     bool active = false;
 
     void reset() {
         if (old) cairo_surface_destroy(old);
-        old = nullptr;
+        if (incoming) cairo_surface_destroy(incoming);
+        old = incoming = nullptr;
         active = false;
     }
     double progress() const { return std::clamp(std::chrono::duration<double>(Clock::now() - start).count() / kSeconds, 0.0, 1.0); }
@@ -53,8 +55,26 @@ void drawSlide(cairo_t* cr, const Rect& r, PageSlide& s, std::vector<Hit>& hits,
     cairo_save(cr);
     cairo_rectangle(cr, r.x, r.y, r.w, r.h);
     cairo_clip(cr);
+    const double from = r.x - s.dir * PageSlide::kDistance * e;
+    const double to = r.x + s.dir * PageSlide::kDistance * (1 - e);
+    if (s.incoming) {
+        // Whole buffer pixels let Cairo composite the two snapshots without resampling.
+        const double scale = hidpi::scaleOf(cr);
+        if (e < 1) {
+            cairo_set_source_surface(cr, s.old, hidpi::snap(from, scale), hidpi::snap(r.y, scale));
+            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+            cairo_paint_with_alpha(cr, 1 - e);
+        }
+        if (e > 0) {
+            cairo_set_source_surface(cr, s.incoming, hidpi::snap(to, scale), hidpi::snap(r.y, scale));
+            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+            cairo_paint_with_alpha(cr, e);
+        }
+        cairo_restore(cr);
+        return;
+    }
     if (s.old) {
-        cairo_set_source_surface(cr, s.old, r.x - s.dir * PageSlide::kDistance * e, r.y);
+        cairo_set_source_surface(cr, s.old, from, r.y);
         cairo_paint_with_alpha(cr, 1 - e);
     }
     const size_t keep = hits.size();
