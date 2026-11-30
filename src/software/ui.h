@@ -1056,13 +1056,40 @@ void drawContent(cairo_t* cr, int W, int H) {
 // Where the pages change: the content under the tabs.
 Rect contentRegion(int W, int H) { return {kPad - 4, kContentY, W - 2 * kPad + 8, H - kContentY - kPad}; }
 
-// Goes to another page with the slide of the Tools window: the page that leaves is drawn once into a picture first.
+// Keep the currently visible content when a new tab interrupts a slide.
 void goToTab(Tab to) {
-    if (to == g.tab) return;
+    if (to == g.tab) {
+        g.slide.reset();
+        g.band.reset();
+        g.filter = 0;
+        return;
+    }
+    const Rect area = contentRegion(g.width, g.height);
     const size_t keep = g.hits.size();
-    g.slide.begin(snapshotRegion(contentRegion(g.width, g.height), g.scale.factor(), [&](cairo_t* c) { drawContent(c, g.width, g.height); }), to > g.tab ? 1 : -1);
+    cairo_surface_t* outgoing = g.slide.active && !g.slide.incoming
+        ? cairo_surface_reference(g.slide.old)
+        : snapshotRegion(area, g.scale.factor(), [&](cairo_t* c) {
+            if (g.slide.incoming) drawSlide(c, area, g.slide, g.hits, [] {});
+            else drawContent(c, g.width, g.height);
+        });
     g.hits.resize(keep);
+    g.slide.begin(outgoing, to > g.tab ? 1 : -1);
     g.tab = to;
+    g.band.reset();
+    g.filter = 0;
+}
+
+void drawTabPage(cairo_t* cr, int width, int height) {
+    const Rect area = contentRegion(width, height);
+    if (g.slide.active && !g.slide.incoming) {
+        const size_t keep = g.hits.size();
+        g.slide.incoming = snapshotRegion(area, g.scale.factor(), [&](cairo_t* c) { drawContent(c, width, height); });
+        g.hits.resize(keep);
+        if (g.slide.incoming) g.slide.start = Clock::now();
+        else g.slide.reset();
+    }
+    if (g.slide.running()) drawSlide(cr, area, g.slide, g.hits, [] {});
+    else drawContent(cr, width, height);
 }
 
 void drawWindow(cairo_t* cr, int W, int H) {
@@ -1097,8 +1124,7 @@ void drawWindow(cairo_t* cr, int W, int H) {
     const double sw = std::min(520.0, W - 2 * 240.0);
     drawSearch(cr, {(W - sw) / 2, y, sw, h});
     drawTabs(cr, W);
-    if (g.slide.running()) drawSlide(cr, contentRegion(W, H), g.slide, g.hits, [&] { drawContent(cr, W, H); });
-    else drawContent(cr, W, H);
+    drawTabPage(cr, W, H);
     if (!g.transactionOpen) drawStatus(cr, W, H);
     if (g.detailOpen) drawDetail(cr, W, H);
     if (g.helpOpen) drawHelp(cr, W, H);

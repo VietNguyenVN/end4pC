@@ -308,6 +308,7 @@ void startSearch() {
     g.dirty = true;
 }
 void queryChanged() {
+    g.slide.reset();
     g.queryPending = true;
     g.queryAt = Clock::now();
     g.band.reset();
@@ -652,6 +653,12 @@ void closeTopDialog() {
 }
 bool dialogsOpen() { return g.transactionOpen || g.helpOpen || g.pkgbuildOpen || g.detailOpen; }
 
+void scrollContentBy(double pixels) {
+    g.slide.reset();
+    g.band.max = g.contentMax;
+    g.band.by(pixels);
+}
+
 bool handleKey(uint32_t key) {
     if (!g.xkbState) return false;
     const xkb_keysym_t sym = xkb_state_key_get_one_sym(g.xkbState, key + 8);
@@ -702,10 +709,10 @@ bool handleKey(uint32_t key) {
         case XKB_KEY_Right: g.cursor = nextChar(g.query, g.cursor); return true;
         case XKB_KEY_Home: g.cursor = 0; return false;
         case XKB_KEY_End: g.cursor = g.query.size(); return false;
-        case XKB_KEY_Down: g.band.max = g.contentMax; g.band.by(60); return true;
-        case XKB_KEY_Up: g.band.max = g.contentMax; g.band.by(-60); return true;
-        case XKB_KEY_Page_Down: g.band.max = g.contentMax; g.band.by(g.height - 200); return true;
-        case XKB_KEY_Page_Up: g.band.max = g.contentMax; g.band.by(-(g.height - 200)); return true;
+        case XKB_KEY_Down: scrollContentBy(60); return true;
+        case XKB_KEY_Up: scrollContentBy(-60); return true;
+        case XKB_KEY_Page_Down: scrollContentBy(g.height - 200); return true;
+        case XKB_KEY_Page_Up: scrollContentBy(-(g.height - 200)); return true;
         case XKB_KEY_Return: case XKB_KEY_KP_Enter: case XKB_KEY_Tab: return false;
         case XKB_KEY_F5: loadAll(); return false;
         default: break;
@@ -806,11 +813,11 @@ void onClick(uint32_t button) {
     switch (id) {
         case BtnClose: g.running = false; break;
         case BtnHelp: g.helpOpen = true; break;
-        case BtnSettings: goToTab(g.tab == Tab::Settings ? Tab::Discover : Tab::Settings); g.band.reset(); g.filter = 0; break;
+        case BtnSettings: goToTab(g.tab == Tab::Settings ? Tab::Discover : Tab::Settings); break;
         case SearchClear: g.query.clear(); g.cursor = 0; queryChanged(); break;
         case SearchBox: break;
-        case TabBtn: goToTab(static_cast<Tab>(arg)); g.band.reset(); g.filter = 0; break;
-        case FilterBtn: g.filter = arg; g.band.reset(); break;
+        case TabBtn: goToTab(static_cast<Tab>(arg)); break;
+        case FilterBtn: g.slide.reset(); g.filter = arg; g.band.reset(); break;
         case CatBtn: g.category = arg; g.band.reset(); break;
         case Card: if (arg >= 0 && arg < static_cast<int>(g.shown.size())) openDetail(g.shown[static_cast<size_t>(arg)]); break;
         case HeroCard: if (const Pkg* f = featured()) openDetail(*f); break;
@@ -846,8 +853,7 @@ void onWheel(double v) {
     }
     if (g.pkgbuildOpen) { g.pkgbuildScroll = std::clamp(g.pkgbuildScroll + v * 3, 0.0, g.pkgbuildScrollMax); g.dirty = true; return; }
     if (dialogsOpen()) return;
-    g.band.max = g.contentMax;
-    g.band.by(v * 3);
+    scrollContentBy(v * 3);
     g.dirty = true;
 }
 
@@ -907,7 +913,12 @@ const xdg_wm_base_listener kWmListener = {onWmPing};
 void onXdgConfigure(void*, xdg_surface* s, uint32_t serial) { xdg_surface_ack_configure(s, serial); g.configured = true; g.dirty = true; }
 const xdg_surface_listener kXdgSurfaceListener = {onXdgConfigure};
 void onTopConfigure(void*, xdg_toplevel*, int32_t w, int32_t h, wl_array*) {
-    if (w > 0 && h > 0) { g.width = std::max(kMinW, w); g.height = std::max(kMinH, h); }
+    if (w > 0 && h > 0) {
+        const int width = std::max(kMinW, w), height = std::max(kMinH, h);
+        if (width != g.width || height != g.height) g.slide.reset();
+        g.width = width;
+        g.height = height;
+    }
     g.dirty = true;
 }
 void onTopClose(void*, xdg_toplevel*) { if (!g.jobRunning) g.running = false; }
@@ -982,7 +993,7 @@ bool connectWayland() {
     if (wl_display_roundtrip(g.display) < 0 || !g.compositor || !g.shm || !g.wm) { std::fprintf(stderr, "end4pC-softwar3: missing Wayland globals\n"); return false; }
     wl_display_roundtrip(g.display);
     g.surface = wl_compositor_create_surface(g.compositor);
-    hidpi::attach(g.scale, g.surface, g.viewporter, g.fscaleMgr, [] { g.dirty = true; });
+    hidpi::attach(g.scale, g.surface, g.viewporter, g.fscaleMgr, [] { g.slide.reset(); g.dirty = true; });
     g.xsurface = xdg_wm_base_get_xdg_surface(g.wm, g.surface);
     xdg_surface_add_listener(g.xsurface, &kXdgSurfaceListener, nullptr);
     g.toplevel = xdg_surface_get_toplevel(g.xsurface);
@@ -1029,6 +1040,7 @@ int pollTimeout() {
 }
 
 void teardown() {
+    g.slide.reset();
     for (auto& kv : g.icons) if (kv.second) cairo_surface_destroy(kv.second);
     if (g.cursorDev) wp_cursor_shape_device_v1_destroy(g.cursorDev);
     if (g.frameCallback) wl_callback_destroy(g.frameCallback);
