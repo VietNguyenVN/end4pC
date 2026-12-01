@@ -1251,6 +1251,7 @@ struct DesktopMenu {
     int subShownKind = -1;
     int hoverSub = -1;
     Rect card, sub;
+    double subTop = 0, subBottom = 0;
     std::vector<std::pair<int, Rect>> subHits;
     PopAnim anim;
     double ox = 0, oy = 0;
